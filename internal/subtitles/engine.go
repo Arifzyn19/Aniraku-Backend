@@ -125,6 +125,9 @@ func (e *Engine) Search(ctx context.Context, q Query) (Result, error) {
 			if _, dup := seen[k]; dup {
 				continue
 			}
+			if !reconcile(q, &c) {
+				continue
+			}
 			seen[k] = struct{}{}
 			merged = append(merged, c)
 		}

@@ -108,21 +108,13 @@ func (o *OpenSubtitles) search(ctx context.Context, q Query, byTitle bool) ([]Ca
 	case byTitle:
 		params.Set("query", osQuery(firstNonEmpty(q.Titles, []string{q.Release})))
 	case q.TMDBID > 0:
+		// No season or episode parameter: the API filters on its own fields,
+		// and for donghua those fields are null, so asking for episode 33
+		// returns nothing. The filter is applied locally instead.
 		params.Set("tmdb_id", strconv.Itoa(q.TMDBID))
-		if q.Season > 0 {
-			params.Set("season_number", strconv.Itoa(q.Season))
-		}
-		if q.Episode > 0 {
-			params.Set("episode_number", strconv.Itoa(q.Episode))
-		}
 	case q.IMDbID != "":
 		params.Set("imdb_id", strings.TrimPrefix(q.IMDbID, "tt"))
 	case q.Season > 0:
-		// Series without external ids still need the season filter.
-		params.Set("season_number", strconv.Itoa(q.Season))
-		if q.Episode > 0 {
-			params.Set("episode_number", strconv.Itoa(q.Episode))
-		}
 		params.Set("query", osQuery(firstNonEmpty(q.Titles, []string{q.Release})))
 	default:
 		params.Set("query", osQuery(firstNonEmpty(q.Titles, []string{q.Release})))

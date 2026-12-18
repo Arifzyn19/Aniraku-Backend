@@ -427,3 +427,39 @@ Still open: provider keys (decision 1), cache legality (2), storage project
   renderer.
 - Android findings are read-only from a different repository; no build or test
   was run there.
+
+## 14. Live measurement, TMDB 223911 (Renegade Immortal)
+
+Measured against real provider traffic with keys, not from docs.
+
+| Source | Language | Episodes found |
+|---|---|---|
+| SubDL | `id` | 97-106, 158 |
+| OpenSubtitles | `id` | 33, 34 |
+| OpenSubtitles | `en` | 8-34 |
+| SubDL | `en` | 1-8, 108 |
+
+Conclusions that changed the code:
+
+- **No public provider is complete.** Twelve Indonesian files exist for a
+  ~200-episode series. Adding another aggregator cannot create files nobody
+  uploaded; only user-supplied subtitles or labelled machine translation can
+  fill the gap, and both are product decisions, not adapter work.
+- **The provider's episode field cannot be trusted.** SubDL lists
+  `Renegade.Immortal.S01E108` as season 1 episode 1; OpenSubtitles leaves
+  `episode_number` null for the whole series and then filters server-side on it,
+  so an episode-33 request returned nothing while the file existed. Both
+  adapters now omit server-side episode filters and let `reconcile` parse the
+  release name instead.
+- **A title search returns other shows.** `Immortals`, `El inmortal`,
+  `Immortal Samsara`, `CXRX` all came back for "Renegade Immortal". `reconcile`
+  now requires every distinctive word of at least one known title to appear in
+  the release name.
+- **`external_id` leaked the provider key.** SubDL returns its download path as
+  `/subtitle/x.zip?api_key=...`; that string was serialised to clients. It is
+  stripped now, while the download ref keeps it.
+- **OpenSubtitles answers a mixed-case `query` with a 301**, which the redirect
+  -refusing client treats as an error; the title is lower-cased before sending.
+
+Still open: whether to add a user upload route (cheapest real fix), a Wyzie
+adapter (wider net, same holes), or labelled machine translation.
