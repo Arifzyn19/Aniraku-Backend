@@ -18,6 +18,9 @@ import (
 
 const baseURL = "https://api.jikan.moe/v4"
 
+// maxResponseBytes bounds any Jikan body we buffer.
+const maxResponseBytes = 4 << 20
+
 type Client struct {
 	http  *http.Client
 	log   zerolog.Logger
@@ -104,10 +107,10 @@ func (c *Client) do(ctx context.Context, path string, out any) error {
 		}
 		defer resp2.Body.Close()
 		if resp2.StatusCode != http.StatusOK {
-			body, _ := io.ReadAll(resp2.Body)
+			body, _ := io.ReadAll(io.LimitReader(resp2.Body, maxResponseBytes))
 			return fmt.Errorf("jikan %d: %s", resp2.StatusCode, string(body))
 		}
-		body, _ := io.ReadAll(resp2.Body)
+		body, _ := io.ReadAll(io.LimitReader(resp2.Body, maxResponseBytes))
 		var result any
 		if err := json.Unmarshal(body, &result); err != nil {
 			return err
@@ -117,11 +120,11 @@ func (c *Client) do(ctx context.Context, path string, out any) error {
 	}
 
 	if resp.StatusCode != http.StatusOK {
-		body, _ := io.ReadAll(resp.Body)
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes))
 		return fmt.Errorf("jikan %d: %s", resp.StatusCode, string(body))
 	}
 
-	body, _ := io.ReadAll(resp.Body)
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes))
 	var result any
 	if err := json.Unmarshal(body, &result); err != nil {
 		return err

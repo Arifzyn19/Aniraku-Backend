@@ -72,7 +72,12 @@ Current lineup, states and order are documented in `docs/PROVIDERS.md` (descript
 - Providers are compiled in: no runtime plugins, no uploaded scripts, no remote code. The contract is `providerContractVersion` + the `providerPolicy` record, and `NewManager` refuses a record written against another version. `docs/PROVIDERS.md` documents the schema and the review requirements.
 - `docs/PROVIDERS.md` is the contributor checklist for adding a provider.
 
+## Catalog boundary
+
+There is no local catalog store. The routed catalog surface is six AniList-backed reads (`/anime/{id}`, `/episodes`, `/track`, `/logo`, `/similar`, `/relations`), cached at the edge and in-process; identity is the AniList media id. `docs/audit/CATALOG-INVENTORY.md` records what exists, the six unrouted handlers that `README.md` used to advertise, and the schema/migration decisions that block an independent catalog. `docs/audit/METADATA-INVENTORY.md` records the source precedence behind `/episodes`.
+
 ## Media gateway boundary
+
 
 The proxy is the most sensitive surface. Defense in depth, in order:
 

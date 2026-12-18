@@ -77,14 +77,14 @@ The current router includes playback, episodes, account, sync, and admin.
 |:--|:--|:--|
 | **Episodes** | `GET /api/v1/anime/{id}/episodes` | AniZip + TMDB bidirectional fallback (AniBridge + Fribb, `coverFallback` if missing) |
 | **Playback** | `POST /api/v1/stream`, `GET /api/v1/servers`, `GET /api/v1/proxy`, `GET /api/v1/download`, `GET /ani/v1/epsrc` | per-source verified `hls` `master.m3u8` + `subtitles[]`/`intro/outro`; `proxy` is `uTLS` + `netguard` SSRF guard + CDN allowlist + HLS rewrite; `download` streams provider file links through the same allowlisted gate |
-| **Catalog** | `search`, `trending`, `seasonal`, `browse`, `genres`, `schedule` | served through the backend's rate-limited AniList client (token bucket + circuit breaker) |
+| **Catalog** | `GET /api/v1/anime/{id}`, `/episodes`, `/track`, `/logo`, `/similar`, `/relations` | AniList-backed, server-cached 5 min (`/episodes` 90 s); `search`/`browse`/`trending`/`seasonal`/`genres`/`schedule` handlers exist but are **not routed** (removed in `708a66f`), see `docs/audit/CATALOG-INVENTORY.md` |
 | **Account** | `profiles`, `favorites`, `settings`, `notifications`, `logs`, `progress`, `ratings`, `continue-watching` | Supabase RLS via `supabaseRequest` (`apikey=anon` + `Bearer user JWT`) |
 | **Import/export** | `POST /api/v1/import/mal`/`anilist`, `export`, `sync` (`mal`/`anilist` OAuth), `SyncScore`/`SyncUpdate` | `resolveMalIDsToAniList` via `idMal_in` |
 All versioned routes live under `/api/v1`. The legacy `/ani/v1/epsrc` route is kept for compatibility.
 
 ## Stack
 
-`Go 1.26` · `Chi v5` · `Zerolog` · `Supabase JWT/JWKS` · `Docker` · `Render`
+`Go 1.27.5` · `Chi v5` · `Zerolog` · `Supabase JWT/JWKS` · `Docker` · `Render`
 
 | Responsibility | Location |
 |:--|:--|

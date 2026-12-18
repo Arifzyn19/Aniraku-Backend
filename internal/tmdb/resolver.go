@@ -372,6 +372,11 @@ func evictResponseCacheIfNeeded() {
 
 const AniZipBase = "https://api.ani.zip"
 
+// metaResponseBytes bounds every buffered metadata body (AniZip mappings and
+// media meta). A full mapping document for a long-running show is a few
+// hundred KiB.
+const metaResponseBytes = 8 << 20
+
 type AniZipEpisode struct {
 	Number    int               `json:"number"`
 	Title     map[string]string `json:"title"`
@@ -439,7 +444,7 @@ func FetchAniZipMediaMeta(ctx context.Context, client *http.Client, anilistID in
 			Titles       map[string]json.RawMessage `json:"titles"`
 			EpisodeCount int                        `json:"episodeCount"`
 		}
-		if err := json.NewDecoder(resp.Body).Decode(&raw); err != nil {
+		if err := json.NewDecoder(io.LimitReader(resp.Body, metaResponseBytes)).Decode(&raw); err != nil {
 			return nil, fmt.Errorf("failed to decode anizip meta: %w", err)
 		}
 		out := &AniZipMediaMeta{EpisodeCount: raw.EpisodeCount}
@@ -506,7 +511,7 @@ func FetchAniZipEpisodes(ctx context.Context, client *http.Client, anilistID int
 			return nil, fmt.Errorf("anizip returned %d: %s", resp.StatusCode, string(body))
 		}
 		var data AniZipResponse
-		if err := json.NewDecoder(resp.Body).Decode(&data); err != nil {
+		if err := json.NewDecoder(io.LimitReader(resp.Body, metaResponseBytes)).Decode(&data); err != nil {
 			return nil, fmt.Errorf("failed to decode anizip: %w", err)
 		}
 		return data.Episodes, nil
@@ -554,7 +559,7 @@ func FetchAniZipCover(ctx context.Context, client *http.Client, anilistID int) s
 		var raw struct {
 			Images []AniZipImage `json:"images"`
 		}
-		if err := json.NewDecoder(resp.Body).Decode(&raw); err != nil {
+		if err := json.NewDecoder(io.LimitReader(resp.Body, metaResponseBytes)).Decode(&raw); err != nil {
 			return nil, err
 		}
 		return pickAniZipCover(raw.Images), nil

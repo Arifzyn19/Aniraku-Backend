@@ -117,8 +117,46 @@ func IsPublicIP(ip net.IP) bool {
 		if ip4[0] >= 240 {
 			return false
 		}
+		// Non-routable ranges Go does not classify. None of them hosts a
+		// real CDN, so rejecting them costs nothing and closes targets a
+		// redirected or rebound lookup could otherwise reach.
+		switch {
+		case ip4[0] == 192 && ip4[1] == 0 && ip4[2] == 0:
+			// 192.0.0.0/24 IETF protocol assignments.
+			return false
+		case ip4[0] == 192 && ip4[1] == 0 && ip4[2] == 2:
+			// 192.0.2.0/24 TEST-NET-1.
+			return false
+		case ip4[0] == 198 && ip4[1] == 51 && ip4[2] == 100:
+			// 198.51.100.0/24 TEST-NET-2.
+			return false
+		case ip4[0] == 203 && ip4[1] == 0 && ip4[2] == 113:
+			// 203.0.113.0/24 TEST-NET-3.
+			return false
+		case ip4[0] == 198 && (ip4[1] == 18 || ip4[1] == 19):
+			// 198.18.0.0/15 benchmarking (RFC 2544).
+			return false
+		case ip4[0] == 192 && ip4[1] == 88 && ip4[2] == 99:
+			// 192.88.99.0/24 deprecated 6to4 relay anycast.
+			return false
+		}
 	} else {
 		// IPv4-mapped IPv6 (::ffff:a.b.c.d) is already handled by ip.To4() above.
+		// IPv4-compatible ::/96 (deprecated ::a.b.c.d) is NOT mapped by To4,
+		// so ::127.0.0.1 would otherwise read as a public v6 address.
+		if len(ip) == net.IPv6len && isZeroPrefix(ip[:12]) {
+			return IsPublicIP(net.IPv4(ip[12], ip[13], ip[14], ip[15]))
+		}
+		// 6to4 2002::/16 embeds the v4 address in bytes 2-5.
+		if len(ip) == net.IPv6len && ip[0] == 0x20 && ip[1] == 0x02 {
+			return IsPublicIP(net.IPv4(ip[2], ip[3], ip[4], ip[5]))
+		}
+		// Teredo 2001:0000::/32 tunnels v4 through UDP and has no place on
+		// this egress; reject the whole block instead of decoding it.
+		if len(ip) == net.IPv6len && ip[0] == 0x20 && ip[1] == 0x01 &&
+			ip[2] == 0x00 && ip[3] == 0x00 {
+			return false
+		}
 		// NAT64 well-known prefix 64:ff9b::/96 wrapping a private v4.
 		if len(ip) == net.IPv6len &&
 			ip[0] == 0x00 && ip[1] == 0x64 && ip[2] == 0xff && ip[3] == 0x9b &&
@@ -127,6 +165,16 @@ func IsPublicIP(ip net.IP) bool {
 			if v4 := net.IPv4(ip[12], ip[13], ip[14], ip[15]); v4 != nil {
 				return IsPublicIP(v4)
 			}
+		}
+	}
+	return true
+}
+
+// isZeroPrefix reports whether every byte is zero.
+func isZeroPrefix(b []byte) bool {
+	for _, v := range b {
+		if v != 0 {
+			return false
 		}
 	}
 	return true
