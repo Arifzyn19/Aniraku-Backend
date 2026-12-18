@@ -17,6 +17,7 @@ import (
 	"golang.org/x/net/http2"
 
 	"github.com/Aniraku/Aniraku-Backend/internal/config"
+	"github.com/Aniraku/Aniraku-Backend/internal/core"
 	"github.com/Aniraku/Aniraku-Backend/internal/metadata/mal"
 	"github.com/Aniraku/Aniraku-Backend/internal/netguard"
 	"github.com/Aniraku/Aniraku-Backend/internal/streaming"
@@ -77,6 +78,12 @@ type Handlers struct {
 	episodesOnce  sync.Once
 	episodesMu    sync.Mutex
 	episodesCache map[int]episodesCacheEntry
+
+	// Root context for the background workers this handler owns. Stop cancels
+	// it and waits (bounded) for the workers to return; see Stop.
+	workerCtx    context.Context
+	workerCancel context.CancelFunc
+	workers      sync.WaitGroup
 }
 
 func NewHandlers(cfg *config.Config, log zerolog.Logger) *Handlers {
@@ -228,10 +235,18 @@ func NewHandlers(cfg *config.Config, log zerolog.Logger) *Handlers {
 	// provider CDN rotation never 403s at the proxy gate.
 	h.stream.SetHostLearner(func(host string) { LearnHostFromPlaylist(host) })
 
+	h.workerCtx, h.workerCancel = context.WithCancel(context.Background())
+	h.workers.Add(1)
 	go func() {
+		defer h.workers.Done()
 		ticker := time.NewTicker(5 * time.Minute)
 		defer ticker.Stop()
-		for range ticker.C {
+		for {
+			select {
+			case <-h.workerCtx.Done():
+				return
+			case <-ticker.C:
+			}
 			h.keyCache.Range(func(k, v any) bool {
 				entry, ok := v.(keyCacheEntry)
 				if ok && time.Since(entry.fetchedAt) > 10*time.Minute {
@@ -255,12 +270,34 @@ func NewHandlers(cfg *config.Config, log zerolog.Logger) *Handlers {
 	}()
 
 	if h.cfg.Supabase.URL != "" && h.cfg.Supabase.ServiceKey != "" {
-		go h.runSourceNotifier(context.Background())
+		h.workers.Add(1)
+		go func() {
+			defer h.workers.Done()
+			h.runSourceNotifier(h.workerCtx)
+		}()
 	} else {
 		h.log.Warn().Msg("source notifier disabled: supabase service key missing")
 	}
 
 	return h
+}
+
+// Stop cancels the workers this handler owns (cache janitor, source notifier)
+// and waits for them to return, bounded by ctx. HTTP handlers already drain
+// through http.Server.Shutdown before this is called. Idempotent.
+func (h *Handlers) Stop(ctx context.Context) error {
+	h.workerCancel()
+	done := make(chan struct{})
+	go func() {
+		h.workers.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 func (h *Handlers) respondJSON(w http.ResponseWriter, status int, data any) {
@@ -270,9 +307,7 @@ func (h *Handlers) respondJSON(w http.ResponseWriter, status int, data any) {
 }
 
 func (h *Handlers) respondError(w http.ResponseWriter, status int, msg string) {
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(status)
-	json.NewEncoder(w).Encode(map[string]string{"error": msg})
+	core.WriteError(w, status, msg)
 }
 func (h *Handlers) Health(w http.ResponseWriter, r *http.Request) {
 	h.respondJSON(w, http.StatusOK, map[string]any{

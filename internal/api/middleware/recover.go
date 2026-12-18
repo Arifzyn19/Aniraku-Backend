@@ -1,11 +1,12 @@
 package middleware
 
 import (
-	"encoding/json"
 	"net/http"
 	"runtime/debug"
 
 	"github.com/rs/zerolog"
+
+	"github.com/Aniraku/Aniraku-Backend/internal/core"
 )
 
 func Recover(log zerolog.Logger) func(http.Handler) http.Handler {
@@ -17,9 +18,7 @@ func Recover(log zerolog.Logger) func(http.Handler) http.Handler {
 						Interface("panic", rec).
 						Str("stack", string(debug.Stack())).
 						Msg("handler panic recovered")
-					w.Header().Set("Content-Type", "application/json")
-					w.WriteHeader(http.StatusInternalServerError)
-					json.NewEncoder(w).Encode(map[string]string{"error": "internal server error"})
+					core.WriteError(w, http.StatusInternalServerError, "internal server error")
 				}
 			}()
 			next.ServeHTTP(w, r)

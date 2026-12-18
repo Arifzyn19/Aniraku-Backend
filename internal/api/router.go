@@ -15,6 +15,7 @@ import (
 	"github.com/Aniraku/Aniraku-Backend/internal/api/v1"
 	"github.com/Aniraku/Aniraku-Backend/internal/auth"
 	"github.com/Aniraku/Aniraku-Backend/internal/config"
+	"github.com/Aniraku/Aniraku-Backend/internal/core"
 )
 
 // envInt reads a numeric env override, falling back to def when unset or
@@ -32,7 +33,10 @@ func envInt(key string, def int) int {
 // only when the server config opts in.
 var http_pprof = newPprofMux()
 
-func NewRouter(cfg *config.Config, log zerolog.Logger) (*chi.Mux, *middleware.RateLimiter) {
+// NewRouter wires the HTTP surface. The returned handlers own background
+// workers (cache janitor, source notifier); the caller must call
+// handlers.Stop after http.Server.Shutdown to cancel and join them.
+func NewRouter(cfg *config.Config, log zerolog.Logger) (*chi.Mux, *middleware.RateLimiter, *v1.Handlers) {
 	r := chi.NewRouter()
 
 	r.Use(middleware.RealIP)
@@ -173,10 +177,8 @@ func NewRouter(cfg *config.Config, log zerolog.Logger) (*chi.Mux, *middleware.Ra
 	// the API-docs GUI from a /* catch-all, which masked missing routes as
 	// 200 HTML and bloated the binary with the static assets).
 	r.NotFound(func(w http.ResponseWriter, req *http.Request) {
-		w.Header().Set("Content-Type", "application/json; charset=utf-8")
-		w.WriteHeader(http.StatusNotFound)
-		_, _ = w.Write([]byte(`{"error":"not found"}`))
+		core.WriteError(w, http.StatusNotFound, "not found")
 	})
 
-	return r, rl
+	return r, rl, h
 }

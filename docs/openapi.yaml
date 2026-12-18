@@ -12,8 +12,10 @@ info:
     kept for compatibility. All responses are JSON unless noted (media proxy
     streams raw bytes / HLS playlists).
 
-    Rate limits: 30 req/s (burst 60) globally per client IP; 10 req/s (burst
-    20) on the media proxy. Exceeding a limit returns `429` with `Retry-After`.
+    Rate limits: 30 req/s (burst 60) per derived client IP on every route,
+    including the media proxy; exceeding it returns `429` with `Retry-After`.
+    The proxy separately caps concurrent upstream fills server-wide
+    (`ANIRAKU_PROXY_MAX_STREAMS`) and sheds with `503`.
 servers:
   - url: https://api.aniraku.tech
   - url: http://127.0.0.1:43211
@@ -42,6 +44,27 @@ paths:
                 type: object
                 properties:
                   status: { type: string, example: ok }
+                  uptime_seconds: { type: integer }
+                  version: { type: string }
+
+  /health:
+    get:
+      tags: [health]
+      summary: Root liveness probe
+      description: |
+        Bare-domain liveness for load balancers and uptime monitors. Same
+        signal as `/api/v1/health`, plus a static message.
+      security: []
+      responses:
+        "200":
+          description: Service is up
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: ok }
+                  message: { type: string }
                   uptime_seconds: { type: integer }
                   version: { type: string }
 
@@ -103,6 +126,55 @@ paths:
                     items:
                       $ref: "#/components/schemas/Episode"
         "400": { $ref: "#/components/responses/BadRequest" }
+
+  /api/v1/anime/{id}/track:
+    get:
+      tags: [catalog]
+      summary: Latest released episode per audio track
+      description: |
+        Last released sub and dub episode numbers (not track lengths; dub
+        releases can have gaps). ani.pm is the primary source with a static
+        mirror as fallback.
+      security: []
+      parameters:
+        - $ref: "#/components/parameters/anilistId"
+      responses:
+        "200":
+          description: Track counts
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [sub, dub]
+                properties:
+                  sub: { type: integer }
+                  dub: { type: integer }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "502": { $ref: "#/components/responses/Upstream" }
+
+  /api/v1/anime/{id}/logo:
+    get:
+      tags: [catalog]
+      summary: Title logo (wordmark) for an AniList ID
+      description: |
+        AniList existence gate, then TMDB mapping, then a TMDB title-search
+        fallback. `404` means the frontend should render the plain title.
+      security: []
+      parameters:
+        - $ref: "#/components/parameters/anilistId"
+      responses:
+        "200":
+          description: Logo URL
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [logo]
+                properties:
+                  logo: { type: string, format: uri }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { $ref: "#/components/responses/NotFound" }
 
   /api/v1/anime/{id}/similar:
     get:
@@ -702,6 +774,23 @@ paths:
                     additionalProperties: true
                   browse_cache_hits: { type: integer }
                   dynamic_cdn_hosts: { type: integer }
+                  providers:
+                    type: array
+                    description: Per-provider aggregate health, one entry per registered family in registry order. Never contains URLs, titles, tokens or user identifiers.
+                    items:
+                      type: object
+                      properties:
+                        provider: { type: string }
+                        state: { type: string, enum: [idle, ready, degraded, failing] }
+                        samples: { type: integer }
+                        successes: { type: integer }
+                        empties: { type: integer }
+                        timeouts: { type: integer }
+                        errors: { type: integer }
+                        consecutive_failures: { type: integer }
+                        latency_ms: { type: integer }
+                        last_success: { type: string }
+                        last_failure: { type: string }
                   runtime:
                     type: object
                     additionalProperties: true

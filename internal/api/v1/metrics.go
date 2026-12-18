@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/Aniraku/Aniraku-Backend/internal/api/middleware"
+	"github.com/Aniraku/Aniraku-Backend/internal/streaming"
 )
 
 // AniList-path counters for the /api/v1/metrics snapshot (admin only).
@@ -76,6 +77,10 @@ func (h *Handlers) Metrics(w http.ResponseWriter, r *http.Request) {
 
 		"browse_cache_hits": metricBrowseCacheHits.Load(),
 		"dynamic_cdn_hosts": GetDynamicCDNCount(),
+
+		// Aggregate, per-family provider health. No URLs, titles, tokens or
+		// user identifiers: safe for the admin-only metrics endpoint.
+		"providers": streaming.ProviderHealthSnapshot(),
 
 		"runtime": map[string]any{
 			"goroutines":       runtime.NumGoroutine(),

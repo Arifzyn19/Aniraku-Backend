@@ -101,6 +101,8 @@ All versioned routes live under `/api/v1`. The legacy `/ani/v1/epsrc` route is k
 | TMDB resolver | `internal/tmdb/` (`resolver.go` AniBridge+Fribb, `merge.go`) |
 | API contract | [`docs/openapi.yaml`](docs/openapi.yaml) |
 | Architecture deep-dive | [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) |
+| Persistence contract | [`docs/PERSISTENCE.md`](docs/PERSISTENCE.md) |
+| Configuration reference | [`docs/CONFIG.md`](docs/CONFIG.md) |
 
 ## Configuration
 
@@ -114,6 +116,8 @@ The default configuration is in [`config.yaml`](config.yaml). Secrets are read f
 - `logging.level/format`, `update.channel/url`.
 
 The default local address is `127.0.0.1:43211` with bounded `Read/Write/Idle` timeouts and `SIGINT`/`SIGTERM` shutdown.
+
+Precedence is process env > `.env` > `config.yaml` > defaults, and configuration is immutable at runtime: no hot reload, restart to change a value. Startup validation fails with every problem at once and never echoes secret values. Full reference: [`docs/CONFIG.md`](docs/CONFIG.md).
 
 See `.env.example` for a template (placeholders, no real keys).
 

@@ -122,7 +122,10 @@ func Load(configPath string) (*Config, error) {
 		return nil, err
 	}
 
-	v := viper.GetViper()
+	// A fresh viper per Load, not the process global: repeated Load calls in
+	// one process (tests, embedded use) must not inherit values set by the
+	// previous call.
+	v := viper.New()
 
 	// Defaults
 	v.SetDefault("server.host", "127.0.0.1")
@@ -144,9 +147,11 @@ func Load(configPath string) (*Config, error) {
 	v.SetDefault("scraping.flixcloud_base", "https://flixcloud.cc")
 	v.SetDefault("scraping.anizip_base", "https://api.ani.zip")
 
-	// Env overrides
-	v.SetEnvPrefix("ANIRAKU")
-	v.AutomaticEnv()
+	// Env overrides. These are explicit per key rather than viper's
+	// AutomaticEnv: with no env key replacer, AutomaticEnv cannot resolve
+	// dotted keys ("server.port" looks up ANIRAKU_SERVER.PORT) and it is
+	// bypassed entirely by Unmarshal, so it would only have implied a
+	// precedence rule this loader does not honor.
 
 	if configPath != "" {
 		v.SetConfigFile(configPath)
@@ -169,6 +174,11 @@ func Load(configPath string) (*Config, error) {
 		v.Set("supabase.jwks_url", jwks)
 	}
 	// Render / cloud: bind all interfaces and honor PORT
+	if port := os.Getenv("ANIRAKU_SERVER_PORT"); port != "" {
+		if p, err := strconv.Atoi(port); err == nil {
+			v.Set("server.port", p)
+		}
+	}
 	if port := os.Getenv("PORT"); port != "" {
 		if p, err := strconv.Atoi(port); err == nil {
 			v.Set("server.port", p)
@@ -239,6 +249,10 @@ func Load(configPath string) (*Config, error) {
 
 	var cfg Config
 	if err := v.Unmarshal(&cfg); err != nil {
+		return nil, err
+	}
+
+	if err := cfg.Validate(); err != nil {
 		return nil, err
 	}
 

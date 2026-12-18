@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/signal"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -87,7 +88,7 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	router, rl := api.NewRouter(cfg, log)
+	router, rl, handlers := api.NewRouter(cfg, log)
 	defer rl.Stop()
 
 	addr := cfg.Server.Addr()
@@ -103,6 +104,28 @@ func main() {
 		IdleTimeout:  120 * time.Second,
 	}
 
+	// Background workers owned by this process. The dynamic-CDN janitor is
+	// tied to the signal context; the API handler workers are cancelled and
+	// joined by handlers.Stop during shutdown. Configuration is immutable
+	// after this point: nothing reloads config.yaml or .env at runtime.
+	var workers sync.WaitGroup
+
+	workers.Add(1)
+	go func() {
+		defer workers.Done()
+		ticker := time.NewTicker(1 * time.Hour)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ticker.C:
+				v1.CleanupDynamicCDNEntries()
+				log.Debug().Int("dynamic_cdn_count", v1.GetDynamicCDNCount()).Msg("cleaned up dynamic CDN entries")
+			case <-ctx.Done():
+				return
+			}
+		}
+	}()
+
 	go func() {
 		log.Info().
 			Str("addr", addr).
@@ -112,21 +135,6 @@ func main() {
 			Str("log_level", zerolog.GlobalLevel().String()).
 			Msg("Aniraku server starting")
 
-		// Start dynamic CDN allowlist cleanup (runs every hour)
-		go func() {
-			ticker := time.NewTicker(1 * time.Hour)
-			defer ticker.Stop()
-			for {
-				select {
-				case <-ticker.C:
-					v1.CleanupDynamicCDNEntries()
-					log.Debug().Int("dynamic_cdn_count", v1.GetDynamicCDNCount()).Msg("cleaned up dynamic CDN entries")
-				case <-ctx.Done():
-					return
-				}
-			}
-		}()
-
 		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 			log.Fatal().Err(err).Msg("server failed")
 		}
@@ -135,12 +143,19 @@ func main() {
 	<-ctx.Done()
 	log.Info().Msg("shutting down...")
 
+	// One bounded deadline for every part of shutdown: in-flight HTTP
+	// requests drain first, then the handler workers must return before the
+	// same deadline expires.
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
 	if err := srv.Shutdown(shutdownCtx); err != nil {
 		log.Error().Err(err).Msg("server shutdown error")
 	}
+	if err := handlers.Stop(shutdownCtx); err != nil {
+		log.Error().Err(err).Msg("background workers did not stop before the shutdown deadline")
+	}
+	workers.Wait() // CDN janitor exits as soon as the signal context is cancelled
 
 	log.Info().Msg("server stopped")
 }

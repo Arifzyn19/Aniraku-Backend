@@ -10,6 +10,7 @@ import (
 
 	"github.com/rs/zerolog"
 
+	"github.com/Aniraku/Aniraku-Backend/internal/core"
 	"github.com/Aniraku/Aniraku-Backend/internal/netguard"
 )
 
@@ -31,13 +32,13 @@ func Middleware(verifier *Verifier, log zerolog.Logger) func(http.Handler) http.
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			authHeader := r.Header.Get("Authorization")
 			if authHeader == "" {
-				http.Error(w, `{"error":"missing authorization header"}`, http.StatusUnauthorized)
+				core.WriteError(w, http.StatusUnauthorized, "missing authorization header")
 				return
 			}
 
 			parts := strings.SplitN(authHeader, " ", 2)
 			if len(parts) != 2 || !strings.EqualFold(parts[0], "Bearer") {
-				http.Error(w, `{"error":"invalid authorization header format"}`, http.StatusUnauthorized)
+				core.WriteError(w, http.StatusUnauthorized, "invalid authorization header format")
 				return
 			}
 
@@ -45,7 +46,7 @@ func Middleware(verifier *Verifier, log zerolog.Logger) func(http.Handler) http.
 			userID, err := verifier.Verify(r.Context(), rawToken)
 			if err != nil {
 				log.Warn().Err(err).Msg("token verification failed")
-				http.Error(w, `{"error":"unauthorized"}`, http.StatusUnauthorized)
+				core.WriteError(w, http.StatusUnauthorized, "unauthorized")
 				return
 			}
 
@@ -91,14 +92,14 @@ func RequireAdmin(supabaseURL, anonKey string, log zerolog.Logger) func(http.Han
 				// Authenticate first: run the standard middleware chain
 				// (router applies authMiddleware before this) if missing,
 				// fail closed.
-				http.Error(w, `{"error":"unauthorized"}`, http.StatusUnauthorized)
+				core.WriteError(w, http.StatusUnauthorized, "unauthorized")
 				return
 			}
 			if anonKey == "" {
 				// Configuration error: without the project anon key every RPC
 				// would be rejected at the gateway anyway. Fail closed.
 				log.Error().Msg("admin check: supabase anon key not configured")
-				http.Error(w, `{"error":"internal server error"}`, http.StatusInternalServerError)
+				core.WriteError(w, http.StatusInternalServerError, "internal server error")
 				return
 			}
 
@@ -107,7 +108,7 @@ func RequireAdmin(supabaseURL, anonKey string, log zerolog.Logger) func(http.Han
 				strings.TrimRight(supabaseURL, "/")+"/rest/v1/rpc/is_admin", nil)
 			if err != nil {
 				log.Error().Err(err).Msg("admin check: build request failed")
-				http.Error(w, `{"error":"internal server error"}`, http.StatusInternalServerError)
+				core.WriteError(w, http.StatusInternalServerError, "internal server error")
 				return
 			}
 			req.Header.Set("apikey", anonKey)
@@ -118,7 +119,7 @@ func RequireAdmin(supabaseURL, anonKey string, log zerolog.Logger) func(http.Han
 			resp, err := client.Do(req)
 			if err != nil {
 				log.Error().Err(err).Msg("admin check: supabase rpc failed")
-				http.Error(w, `{"error":"internal server error"}`, http.StatusInternalServerError)
+				core.WriteError(w, http.StatusInternalServerError, "internal server error")
 				return
 			}
 			defer resp.Body.Close()
@@ -127,14 +128,14 @@ func RequireAdmin(supabaseURL, anonKey string, log zerolog.Logger) func(http.Han
 				body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
 				log.Warn().Str("user", userID).Int("status", resp.StatusCode).
 					Str("body", strings.TrimSpace(string(body))).Msg("admin check denied")
-				http.Error(w, `{"error":"forbidden"}`, http.StatusForbidden)
+				core.WriteError(w, http.StatusForbidden, "forbidden")
 				return
 			}
 
 			var isAdmin bool
 			if err := json.NewDecoder(resp.Body).Decode(&isAdmin); err != nil || !isAdmin {
 				log.Warn().Str("user", userID).Msg("admin check: not admin")
-				http.Error(w, `{"error":"forbidden"}`, http.StatusForbidden)
+				core.WriteError(w, http.StatusForbidden, "forbidden")
 				return
 			}
 
