@@ -106,7 +106,7 @@ func (o *OpenSubtitles) search(ctx context.Context, q Query, byTitle bool) ([]Ca
 
 	switch {
 	case byTitle:
-		params.Set("query", firstNonEmpty(q.Titles, []string{q.Release}))
+		params.Set("query", osQuery(firstNonEmpty(q.Titles, []string{q.Release})))
 	case q.TMDBID > 0:
 		params.Set("tmdb_id", strconv.Itoa(q.TMDBID))
 		if q.Season > 0 {
@@ -123,9 +123,9 @@ func (o *OpenSubtitles) search(ctx context.Context, q Query, byTitle bool) ([]Ca
 		if q.Episode > 0 {
 			params.Set("episode_number", strconv.Itoa(q.Episode))
 		}
-		params.Set("query", firstNonEmpty(q.Titles, []string{q.Release}))
+		params.Set("query", osQuery(firstNonEmpty(q.Titles, []string{q.Release})))
 	default:
-		params.Set("query", firstNonEmpty(q.Titles, []string{q.Release}))
+		params.Set("query", osQuery(firstNonEmpty(q.Titles, []string{q.Release})))
 	}
 
 	var out osSearchResponse
@@ -311,3 +311,8 @@ func formatFromName(name string) string {
 		return ""
 	}
 }
+
+// osQuery lowercases a title. The API answers a mixed-case query with a 301 to
+// the lowercased URL, and the guarded client refuses redirects, so the title
+// retry would fail on every capitalised show name.
+func osQuery(s string) string { return strings.ToLower(strings.TrimSpace(s)) }

@@ -515,3 +515,44 @@ func TestSubDLExternalIDHasNoAPIKey(t *testing.T) {
 		t.Fatalf("download ref lost the key it needs: %q", cands[0].ref)
 	}
 }
+
+// A mixed-case query gets a 301 to the lowercased URL, and the guarded client
+// refuses redirects, so the title retry must send lowercase itself.
+func TestOpenSubtitlesTitleRetryIsLowercase(t *testing.T) {
+	mux := http.NewServeMux()
+	srv := httptest.NewTLSServer(mux)
+	defer srv.Close()
+	var titleCalls int
+	mux.HandleFunc("/api/v1/subtitles", func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		if v := q.Get("query"); v != "" {
+			titleCalls++
+			if v != strings.ToLower(v) {
+				w.WriteHeader(http.StatusMovedPermanently)
+				return
+			}
+			io.WriteString(w, `{"data":[{"id":"1","attributes":{"language":"id","release":"Renegade.Immortal.-.33.-.id","files":[{"file_id":9,"file_name":"a.id.srt"}]}}]}`)
+			return
+		}
+		// The id search finds nothing, so the adapter falls back to the title.
+		io.WriteString(w, `{"data":[]}`)
+	})
+	ad, err := NewOpenSubtitles(OpenSubtitlesConfig{
+		APIKey: "k", UserAgent: "ua", BaseURL: srv.URL, Client: srv.Client(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cands, err := ad.Search(context.Background(), Query{
+		TMDBID: 223911, Season: 1, Episode: 1, Titles: []string{"Renegade Immortal"},
+	})
+	if err != nil {
+		t.Fatalf("Search: %v", err)
+	}
+	if titleCalls != 1 {
+		t.Fatalf("title calls = %d, want 1", titleCalls)
+	}
+	if len(cands) != 1 {
+		t.Fatalf("candidates = %d, want 1", len(cands))
+	}
+}
