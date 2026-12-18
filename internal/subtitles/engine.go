@@ -137,6 +137,17 @@ func (e *Engine) Search(ctx context.Context, q Query) (Result, error) {
 	return res, nil
 }
 
+// Provider returns a configured adapter by name, so a handler can fetch the
+// candidate it just ranked without holding an adapter reference itself.
+func (e *Engine) Provider(name string) (Provider, bool) {
+	for _, p := range e.providers {
+		if p.Name() == name {
+			return p, true
+		}
+	}
+	return nil, false
+}
+
 // Health reports every adapter's breaker state.
 func (e *Engine) Health() []Health {
 	out := make([]Health, 0, len(e.providers))

@@ -71,20 +71,20 @@ func (q Query) LanguagesOrDefault() []string {
 // Candidate is one provider result, before any download. It carries no URL a
 // client could use: ref is provider-private and only Download consumes it.
 type Candidate struct {
-	Provider   string
-	ExternalID string
-	Language   string
-	Release    string
-	Format     string
-	Size       int64
-	FPS        string
+	Provider   string `json:"provider"`
+	ExternalID string `json:"external_id"`
+	Language   string `json:"language"`
+	Release    string `json:"release,omitempty"`
+	Format     string `json:"format,omitempty"`
+	Size       int64  `json:"size,omitempty"`
+	FPS        string `json:"fps,omitempty"`
 
-	Season          int
-	Episode         int
-	HearingImpaired bool
-	Forced          bool
-	HashMatch       bool
-	DownloadCount   int
+	Season          int  `json:"season,omitempty"`
+	Episode         int  `json:"episode,omitempty"`
+	HearingImpaired bool `json:"hearing_impaired,omitempty"`
+	Forced          bool `json:"forced,omitempty"`
+	HashMatch       bool `json:"hash_match,omitempty"`
+	DownloadCount   int  `json:"download_count,omitempty"`
 
 	// Confidence (0..100) and Notes are filled by Rank, never by an adapter:
 	// they describe our judgement about the candidate, not the provider's

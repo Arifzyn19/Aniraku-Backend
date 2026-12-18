@@ -121,3 +121,19 @@ There is no service-role request path for user data: account handlers call Supab
 ## Changing a default
 
 Defaults preserve current behavior; a new default is a behavior change. When you change one, change it in `config.Load`, update the table above and `.env.example`, and note the migration in the phase report.
+
+
+## Subtitle providers
+
+Optional. Each empty key disables that adapter; with both empty the subtitle
+routes answer 503.
+
+| Variable | Purpose |
+|:--|:--|
+| `ANIRAKU_OPENSUBTITLES_API_KEY` | OpenSubtitles.com REST key. Required for the adapter. |
+| `ANIRAKU_OPENSUBTITLES_USER_AGENT` | Must name the application; defaults to `Aoyami/<version>`. |
+| `ANIRAKU_OPENSUBTITLES_USERNAME` / `ANIRAKU_OPENSUBTITLES_PASSWORD` | Account used for downloads (quota is per account). Search works anonymously. |
+| `ANIRAKU_SUBDL_API_KEY` | SubDL key. Free tier is 2,000 requests/day. |
+
+Credentials are never logged and never returned by an endpoint. Provider
+errors carry a reason code only.

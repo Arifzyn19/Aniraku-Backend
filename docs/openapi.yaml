@@ -372,6 +372,116 @@ paths:
         "400": { $ref: "#/components/responses/BadRequest" }
         "404": { $ref: "#/components/responses/NotFound" }
 
+  /api/v1/subtitles/search:
+    get:
+      tags: [subtitles]
+      summary: Ranked Indonesian subtitle candidates for an episode
+      description: |
+        Fans out to the configured subtitle providers and returns ranked
+        candidates with a confidence score and reason codes. Indonesian (`id`)
+        is the only automatic target; an explicit `lang` requests another
+        language, and a provider without Indonesian results contributes nothing
+        rather than substituting English. Providers that failed appear under
+        `failed`; the call still succeeds. Answers 503 when no provider
+        credentials are configured.
+      security: []
+      parameters:
+        - { name: anilist_id, in: query, schema: { type: integer } }
+        - { name: tmdb_id, in: query, schema: { type: integer } }
+        - { name: imdb_id, in: query, schema: { type: string } }
+        - { name: season, in: query, schema: { type: integer } }
+        - { name: episode, in: query, schema: { type: integer } }
+        - { name: lang, in: query, schema: { type: string, example: id } }
+        - name: title
+          in: query
+          description: Repeatable. Tried in order when no external id is known.
+          schema: { type: string }
+      responses:
+        "200":
+          description: Ranked candidates
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  candidates:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        provider: { type: string }
+                        external_id: { type: string }
+                        language: { type: string }
+                        release: { type: string }
+                        format: { type: string }
+                        size: { type: integer }
+                        season: { type: integer }
+                        episode: { type: integer }
+                        hearing_impaired: { type: boolean }
+                        forced: { type: boolean }
+                        hash_match: { type: boolean }
+                        download_count: { type: integer }
+                        confidence: { type: integer, description: 0-100 }
+                        notes:
+                          type: array
+                          items: { type: string, example: "language:id" }
+                  failed:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        provider: { type: string }
+                        code: { type: string, example: provider_unavailable }
+                  cached: { type: boolean }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "503": { description: No subtitle provider is configured }
+
+  /api/v1/subtitles/file:
+    post:
+      tags: [subtitles]
+      summary: Download a chosen candidate as WebVTT
+      description: |
+        Re-resolves the candidate by searching again, so the client never sees
+        or supplies a provider URL. The file is decoded, converted to WebVTT and
+        validated; a rejected file returns 422 with a reason code in
+        `X-Subtitle-Reason` (`no_cues`, `malformed_timing`, `binary`, …).
+        `X-Subtitle-Provider` and `X-Subtitle-Language` carry attribution, and
+        `X-Subtitle-Suspect: true` marks a file whose text does not look like the
+        language the provider claimed.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [provider, external_id]
+              properties:
+                provider: { type: string, example: opensubtitles }
+                external_id: { type: string }
+                language: { type: string, example: id }
+                anilist_id: { type: integer }
+                tmdb_id: { type: integer }
+                imdb_id: { type: string }
+                season: { type: integer }
+                episode: { type: integer }
+                release: { type: string }
+                titles:
+                  type: array
+                  items: { type: string }
+      responses:
+        "200":
+          description: WebVTT file
+          content:
+            text/vtt:
+              schema: { type: string }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { description: Unknown provider, or the candidate is gone }
+        "422": { description: The provider file failed validation }
+        "502": { $ref: "#/components/responses/Upstream" }
+        "503": { description: No subtitle provider is configured }
+
   /api/v1/anilist:
     post:
       tags: [catalog]

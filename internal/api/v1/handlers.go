@@ -21,6 +21,7 @@ import (
 	"github.com/Aniraku/Aniraku-Backend/internal/metadata/mal"
 	"github.com/Aniraku/Aniraku-Backend/internal/netguard"
 	"github.com/Aniraku/Aniraku-Backend/internal/streaming"
+	"github.com/Aniraku/Aniraku-Backend/internal/subtitles"
 )
 
 var (
@@ -78,6 +79,10 @@ type Handlers struct {
 	episodesOnce  sync.Once
 	episodesMu    sync.Mutex
 	episodesCache map[int]episodesCacheEntry
+
+	// External subtitle discovery (see subtitles.go). Nil when no provider
+	// credentials are configured; the routes then answer 503.
+	subtitles *subtitles.Engine
 
 	// Root context for the background workers this handler owns. Stop cancels
 	// it and waits (bounded) for the workers to return; see Stop.
@@ -215,6 +220,7 @@ func NewHandlers(cfg *config.Config, log zerolog.Logger) *Handlers {
 		browseCacheTTL: 5 * time.Minute, // 5 min cache for browse/trending
 	}
 	h.anilistClient = newAnilistClient(h)
+	h.subtitles = newSubtitleEngine(cfg, h.httpClient)
 	// Opaque media links: when PROXY_LINK_KEY is set (32-byte hex), /servers
 	// and /stream mint /proxy?k= tokens sealing raw URLs + scraper cookies;
 	// the proxy resolves them server-side. Unset = legacy raw-URL responses.

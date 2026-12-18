@@ -243,7 +243,7 @@ router equality.
 | D | search aggregation + ranking + confidence/explanations, cache — **done**, see §12 | C |
 | E | processing pipeline (UTF-8, language detect, SRT/ASS→VTT reuse, validation) — **done**, see §12 | D |
 | F | B2 persistence, dedupe, invalidation (depends on storage project) | storage Phase B–E |
-| G | playback API routes + `episode_subtitles` default resolution | E, F |
+| G | playback API routes + `episode_subtitles` default resolution — **routes done without persistence**, see §12 | E, F |
 | H | Android Media3 wiring + delay + preference UI | app repo decision |
 | I | admin providers/jobs/coverage/invalidate | G |
 | J | hardening: quotas, per-user rate limits, SSRF regressions, orphan sweep | all |
@@ -368,8 +368,34 @@ Behaviour decisions:
   `invalid_timing_range`, `no_cues`), never a prose error, so the caller can
   record why a provider file was discarded.
 
+### Phase G, stateless half (implemented)
+
+Two routes exist and neither touches a table or a bucket:
+
+| Route | Auth | Behaviour |
+|:--|:--|:--|
+| `GET /api/v1/subtitles/search` | public, rate limited | `anilist_id` / `tmdb_id` / `imdb_id` / `title` + `season`/`episode`/`lang`; returns ranked candidates with `confidence` and `notes`, plus `failed` provider codes |
+| `POST /api/v1/subtitles/file` | bearer | echoes `provider` + `external_id` from a search result; the server re-resolves the candidate and returns WebVTT |
+
+Decisions:
+
+- **The client never holds a provider URL or a ref.** `file` re-runs the search
+  and matches `provider + external_id`, so a stale id fails as
+  `candidate_gone` (404) instead of fetching an arbitrary path.
+- **Download is authenticated, search is not.** Search is cheap and cacheable;
+  a download consumes provider quota, so it sits behind the existing auth
+  middleware.
+- **Rejection reasons are headers.** `X-Subtitle-Reason` carries the code,
+  `X-Subtitle-Provider`/`-Language` carry attribution, and
+  `X-Subtitle-Suspect: true` marks a language mismatch found by Phase E.
+- **No `episode_subtitles` default resolution yet.** Choosing a default per
+  episode means caching a decision, which needs the tables from Phase B and the
+  storage decision. Until then the client asks and picks.
+- **No provider keys means 503**, not an empty 200: "not configured" and "no
+  Indonesian subtitle exists" must stay distinguishable.
+
 Still open: provider keys (decision 1), cache legality (2), storage project
-(3), client ownership (4), heuristic policy (5).
+(3), client ownership (4). Heuristic policy (5) is closed: flag, never reject.
 
 ## 13. Known limitations of this audit
 
