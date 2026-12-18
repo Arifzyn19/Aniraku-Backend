@@ -933,8 +933,24 @@ components:
             or an opaque `/api/v1/proxy?k=<token>` when PROXY_LINK_KEY is set.
             Clients must use it as-is — re-wrapping produces a proxy-of-proxy
             URL the backend rejects with 403.
-        lang: { type: string }
+        lang:
+          type: string
+          description: |
+            ISO 639-1 code. A track whose upstream label carries extra
+            distinguishing info keeps it as a suffix ("en (SDH)", "en - Forced")
+            so existing filters stay valid; the `forced`/`sdh` booleans are the
+            structured equivalent.
         label: { type: string }
+        format:
+          type: string
+          description: Container derived from the URL extension; absent when the URL has none.
+          enum: [vtt, srt, ass, ssa, ttml, dfxp, sub]
+        forced:
+          type: boolean
+          description: Signs/songs track, derived from the label.
+        sdh:
+          type: boolean
+          description: SDH / hearing-impaired track, derived from the label.
 
     Source:
       type: object

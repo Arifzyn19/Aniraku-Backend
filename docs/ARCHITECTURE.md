@@ -70,6 +70,7 @@ Current lineup, states and order are documented in `docs/PROVIDERS.md` (descript
 - Provider caches store and return deep copies; proxy URLs are minted per request and never cached.
 - Ranking and deduplication are isolated in `internal/streaming/resolver.go`: provider priority, then playback verdict, then the AnimeX/Hana bonus; unranked families add a health hint. Duplicates are keyed on provider + label + language (never URLs) and merged before the sort. `docs/audit/RESOLVER-MAP.md` is the stage-by-stage map.
 - Providers are compiled in: no runtime plugins, no uploaded scripts, no remote code. The contract is `providerContractVersion` + the `providerPolicy` record, and `NewManager` refuses a record written against another version. `docs/PROVIDERS.md` documents the schema and the review requirements.
+- Episode number and subtitle metadata: `docs/audit/EPISODE-NUMBERING.md`. Display number equals the provider lookup number (1..N of the AniList entry), episode count is clamped to `maxEpisodeCount`, and `core.Subtitle` carries `format`/`forced`/`sdh` beside the unchanged `lang`/`label` so existing client matching keeps working.
 - `docs/PROVIDERS.md` is the contributor checklist for adding a provider.
 
 ## Catalog boundary

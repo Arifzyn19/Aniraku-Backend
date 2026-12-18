@@ -1,0 +1,298 @@
+# Auto subtitle aggregation audit (Indonesian) — Phase A
+
+Audited at `846e69b` (backend) and `1c875dc` (Aoyami-App), source only. Verdict:
+the backend already **discovers, normalizes and serves** subtitle tracks that
+providers ship with their streams, but it never *searches* for subtitles, never
+stores them, and the Android client does not attach a single subtitle track to
+Media3. Everything from "find an Indonesian subtitle for this episode" onward
+is new work.
+
+## 1. What exists (reusable)
+
+| Capability | Where | State |
+|:--|:--|:--|
+| Track discovery from providers | `internal/streaming/*.go` via `buildSubtitle` (13 call sites + 2 direct) | works, live per request |
+| Language resolution | `internal/streaming/subtitlelang.go` | priority: explicit lang → label → filename → provider hint; ISO 639-1 output; unknown stays empty (never guessed "en") |
+| Track flags | `core.Subtitle` (`format`, `forced`, `sdh`) + `subtitlelang.go` | added in Phase 11, additive JSON |
+| Bitmap rejection | `playableSubtitle`, `isImageSubtitlePath` (`subtitle_vtt.go`) | `.sup/.pgs/.sub/.idx` dropped (ExoPlayer cannot render them) |
+| SRT → WebVTT | `srtToVTT` (`subtitle_vtt.go:123`) | handles `,`→`.` ms, cue numbering, BOM |
+| ASS/SSA → WebVTT | `assToVTT` (`subtitle_vtt.go:180`) | reads `[Events]`, `Format:` line, strips override tags, styles intentionally flattened |
+| Format sniffing | `sniffSubtitleKind`, `subtitleContentKind` | covers extension-less `/captions` endpoints |
+| On-the-fly normalization | `proxy.go` ~line 1026 | any text subtitle, `subtitleMaxRead` 4 MiB, served as `text/vtt; charset=utf-8`, `max-age=86400` |
+| Per-user key/value settings | `user_settings` table, `GET/PUT /api/v1/settings/{key}` | usable for subtitle preferences without a new table |
+| Admin gate | `auth.RequireAdmin` + `/api/v1/admin/stats`, `/api/v1/metrics` | no admin UI, JSON only |
+| Outbound HTTP safety | `internal/netguard` (post-DNS IP guard, no redirects, allowlist) | must gate every provider fetch |
+
+No subtitle content is cached anywhere today. The proxy's VOD cache is
+playlists-only (`internal/streaming/vod_cache.go`, 256 KiB, 45 s).
+
+## 2. What does not exist
+
+- No subtitle provider API integration. No OpenSubtitles, no SubDL, no
+  search, no download.
+- No storage of any kind, so no subtitle objects, no dedupe, no signed URLs.
+- No matching/ranking engine, confidence, or "insufficient confidence" state.
+- No per-user language preference, no manual selection, no invalidation.
+- No retry/backoff/circuit breaker for a subtitle source (a bounded token
+  bucket + breaker exists for AniList only, `anilist_client.go`).
+- Android: **zero subtitle wiring.** No `SubtitleConfiguration`, no
+  `addSubtitle`/`setSubtitleConfigurations`, no `TrackSelectionParameters`,
+  no `preferredTextLanguage`, no caption styling. `PlaybackDto.kt` mentions a
+  `subtitles` field that is not mapped to a model. `Aoyami-App` has no test
+  source set at all (only `app/src/main`).
+
+## 3. Provider feasibility (verified today)
+
+### OpenSubtitles.com — REST, viable
+
+| Fact | Value |
+|:--|:--|
+| Base | `https://api.opensubtitles.com/api/v1` (login may answer `vip-api.opensubtitles.com`; follow `base_url`) |
+| Auth | `Api-Key` header; **`User-Agent` is mandatory** (`AppName vX.Y.Z`) or 403 |
+| Search | `GET /subtitles` — `imdb_id`, `parent_imdb_id` (shows), `tmdb_id`, `moviehash`, `query`, `season_number`, `episode_number`, `languages`, `hearing_impaired`, `foreign_parts_only`, `ai_translated`, `order_by` |
+| Download | `POST /download` with `file_id` → JSON with a temporary `link`, `file_name`, `remaining`; the file itself is fetched from that link (410 if expired) |
+| Quota | per-account daily downloads (docs show 20/24 h on the free tier, VIP differs); `remaining` returned; `requests`/`remaining` in error bodies |
+| Login | `POST /login` returns a JWT token; login is rate-limited 1/s, 10/min, 30/h — do not log in per request |
+| Errors | 406 invalid `file_id` / quota exceeded, 429 throttle (honor headers), 5xx retry after 1 s |
+| Hash | `moviehash` match adds `moviehash_match` and ranks those first — but our playback sources are provider streams, so we usually have no local file to hash |
+
+Deprecated OpenSubtitles.org XML-RPC is out of scope by instruction and does
+not appear anywhere in this repo.
+
+### SubDL — REST, viable
+
+| Fact | Value |
+|:--|:--|
+| Base | `https://api.subdl.com/api/v1/subtitles` (GET); v2 docs exist and are newer |
+| Auth | `api_key` query param (also `X-API-Key` / bearer for paid endpoints) |
+| Search | `film_name`, `file_name`, `sd_id`, `imdb_id`, `tmdb_id`, `type` (`movie|tv`), `season_number`, `episode_number`, `year`, `languages` (e.g. `EN,ID`), `hi`, `full_season`, `unpack=1`, `subs_per_page` (max 30) |
+| Response | `results[]` (imdb/tmdb/sd ids, year) + `subtitles[]` (`release_name`, `url`, `season`, `episode`, `fps`, `hi`, `format`, `md5`, `size`) |
+| Download | `https://dl.subdl.com` + the returned `url`; per-file inside a pack: `/subtitle/{n_id}/{file_n_id}`; paid keys can authenticate with `api_key`/`x-api-key` and use account quota |
+| Quota | free key 2,000 requests/day; anonymous downloads 300/day/IP; Pro adds 2,000 keyed downloads/day; `GET /api/v1/me` reports usage |
+| Language codes | must follow their `language_list.json` — mapping to ISO 639-1 (`id`, `en`) has to be verified against that list, not assumed |
+
+### Not adopted without evidence
+
+No third provider is proposed. Anything else (Podnapisi, Anime Tosho-style
+trackers, aggregator scrapers) would need its API/terms checked; unlicensed
+scraping is excluded by the brief.
+
+### Quota reality check
+
+Both providers meter downloads. A full-catalog backfill (20k+ titles × N
+episodes) is impossible under these quotas and would breach terms. Therefore:
+**on-demand discovery per episode, cached forever after the first successful
+download.** That is the only design that fits.
+
+## 4. Proposed architecture
+
+### Provider adapter framework (`internal/subtitles`)
+
+```go
+type Provider interface {
+    Name() string
+    Health(ctx context.Context) Health
+    Search(ctx context.Context, q Query) ([]Candidate, error)
+    Download(ctx context.Context, c Candidate) (File, error) // bytes + declared meta
+}
+```
+
+`Query` carries: AniList id, MAL id, TMDB id (if resolved), season, episode,
+canonical/romaji/english/native titles, alternative titles, release name when
+known, and `Languages []string`. Every adapter maps to that shape; nothing
+provider-specific leaks out.
+
+Shared plumbing, one instance per provider: timeout (per call 10 s, total 20 s),
+bounded exponential backoff (3 attempts, jitter, cap 8 s, no retry on 4xx),
+token bucket built from the provider's own limits, and a circuit breaker
+(5 failures → open 60 s) reused conceptually from `anilist_client.go`, but
+written as its own small type since the existing one is private to `api/v1`.
+
+Downloads go through a **guarded client** (`netguard` dial guard + explicit
+host allowlist for `dl.opensubtitles.com`/`dl.subdl.com`), no redirects beyond
+the declared download host, `Accept` restricted, body capped (2 MiB subtitle
+hard cap; packs are zip → refuse or unzip with entry-count and size caps).
+
+### Ranking engine
+
+Deterministic weighted score with named constants, and an explanation string
+per selected candidate:
+
+| Signal | Points |
+|:--|:--|
+| `moviehash` match (only when a hash exists) | 100 |
+| exact release name match (normalized) | 70 |
+| same season + episode | 60 (replaces, never adds to, release match) |
+| series identity (imdb/tmdb/sd id equality) | 50 |
+| Indonesian language | required (see policy) |
+| `fps`/format compatibility, trusted uploader, download count | up to 15 |
+| provider health/priority | tiebreak only |
+
+Rejections, not penalties: wrong season/episode when the query had one, series
+id mismatch, language mismatch, `full_season` pack without `unpack` match,
+score below threshold. Ties break on provider priority then external id, so
+the result is stable across runs. If the best score is below the threshold, the
+API returns `confidence: low` with candidates and **no default** — the client
+shows manual selection instead of guessing.
+
+### Language policy
+
+`id` is the only automatic choice. `en` is used only when the user preference
+`allow_fallback_en` is on. Nothing else auto-selects. Unavailable Indonesian
+returns an explicit `id_unavailable` state to the client; English is never
+substituted silently.
+
+### Processing pipeline (reuses Phase 11 code)
+
+1. Validate: non-empty, under 2 MiB, not zip/PGS/Sup image, decodes as text.
+2. Normalize encoding to UTF-8: BOM strip, `utf8.Valid` check, then a single
+   fallback decode (`golang.org/x/text/encoding/charmap` Windows-1252 — already
+   in the module graph as an indirect dependency, promoted to direct; no new
+   module).
+3. Detect language from the text (stopword/script heuristic) and reject when it
+   contradicts the provider's declared language for `id` candidates.
+4. Convert SRT/ASS→WebVTT with the existing `srtToVTT`/`assToVTT`; timing is
+   untouched (no shift, no fps resample) — ASS styling is flattened today, and
+   that limitation is inherited, not newly introduced.
+5. SHA-256 the normalized bytes; the hash is the dedupe key.
+
+## 5. Storage layout (depends on the storage project, Phase B–F)
+
+```
+subtitles/{anilist_id}/{episode}/{lang}/{sha256[:16]}.vtt
+```
+
+Content lives only in B2 (`text/vtt; charset=utf-8`). The database stores
+metadata and the object key, never the subtitle body. Dedupe: identical hash ⇒
+reuse the object, add a row only for a new (episode, provider, external id)
+pair. Replacement/invalidation: mark the mapping row invalid, keep the object
+while any other row references it, delete asynchronously otherwise.
+
+Access: presigned GET with a short TTL (15 min proposed), minted after
+authorization, exactly like video objects — not through `/api/v1/proxy`.
+
+## 6. Proposed migration set (schema owner applies; this repo cannot)
+
+Aligned with existing conventions (snake_case, `user_id` + `auth.uid()` RLS,
+`created_at`/`updated_at`):
+
+| Table | Purpose | Key columns |
+|:--|:--|:--|
+| `subtitle_providers` | registry + admin toggles | `id`, `slug unique`, `enabled`, `priority`, `config jsonb` (non-secret), `created_at`, `updated_at` |
+| `subtitle_files` | one downloaded/normalized file | `id`, `provider_id fk`, `external_id`, `language`, `format`, `object_key unique`, `sha256`, `size_bytes`, `release_name`, `fps`, `hi`, `forced`, `attribution`, `created_at` |
+| `episode_subtitles` | episode ↔ file with verdict | `id`, `anilist_id`, `season`, `episode`, `subtitle_file_id fk`, `score`, `match_reason jsonb`, `verification` (`auto|manual|rejected`), `created_at`, unique `(anilist_id, season, episode, subtitle_file_id)` |
+| `subtitle_search_cache` | negative/positive search result cache | `query_hash pk`, `provider_id`, `response jsonb`, `fetched_at`, `expires_at` |
+| `subtitle_download_jobs` | async discovery state | `id`, `anilist_id`, `episode`, `language`, `status`, `attempts`, `error_code`, `created_at`, `updated_at` |
+| `user_subtitle_preferences` | per-user policy | `user_id pk`, `language default 'id'`, `allow_fallback_en bool default false`, `auto_select bool default true`, `updated_at` |
+
+RLS: preferences by `user_id = auth.uid()`; `episode_subtitles`/`subtitle_files`
+readable by `authenticated` (they are content metadata, not user data);
+`subtitle_providers` readable by `authenticated`, writable via admin RPC only;
+`subtitle_download_jobs` by owner, or service-role for the background worker
+(same pattern and same test guard as `notify.go`).
+
+Rate limits: discovery endpoint per-user (e.g. 10 episodes/hour, 50/day) on top
+of the global IP limiter, because each miss can cost a provider quota unit.
+
+## 7. API design (additive, `/api/v1`, existing conventions)
+
+| Route | Auth | Purpose |
+|:--|:--|:--|
+| `GET /api/v1/anime/{id}/episodes/{n}/subtitles` | public (rate limited) | cached options for an episode + `default` + confidence |
+| `POST /api/v1/anime/{id}/episodes/{n}/subtitles/discover` | auth | trigger discovery (202 + job), deduped while a job is running |
+| `GET /api/v1/subtitles/{subtitleId}/url` | auth | presigned playback URL, short TTL |
+| `PUT /api/v1/me/subtitle-preferences` | auth | language, `allow_fallback_en`, auto-select |
+| `POST /api/v1/anime/{id}/episodes/{n}/subtitles/{subtitleId}/select` | auth | manual pin for this episode |
+| `GET /api/v1/admin/subtitle-providers` | admin | enable/priority/health, no secrets |
+| `PATCH /api/v1/admin/subtitle-providers/{slug}` | admin | enable, priority |
+| `GET /api/v1/admin/subtitle-jobs` | admin | failures, retry counts, error codes |
+| `POST /api/v1/admin/subtitle-jobs/{id}/retry` | admin | re-trigger |
+| `DELETE /api/v1/admin/episode-subtitles/{id}` | admin | invalidate a bad match |
+| `GET /api/v1/admin/subtitles/coverage` | admin | per-series/episode coverage counts |
+
+No provider credentials, raw provider errors, or signed URLs in any response
+body or log line. `openapi.yaml` gets the same rows; `contract_test.go` enforces
+router equality.
+
+## 8. Android state and required work (separate repo)
+
+- `PlayerScreen.kt` (Media3 1.11.1, HLS) builds `MediaItem`s from the resolved
+  stream but never attaches subtitles. Required: `MediaItem.SubtitleConfiguration`
+  per returned track (`MimeTypes.TEXT_VTT`, `language="id"`, `label`,
+  `selectionFlags` for forced), plus `TrackSelectionParameters.preferredTextLanguage`
+  = user preference, and a `Player.Listener` that reports `id` unavailability
+  without stopping playback.
+- Subtitle delay adjustment has no Media3 API; it needs a custom `TextOutput`
+  wrapper that offsets cue times before `SubtitleView.setCues`. That is app
+  work, and the honest cost is a small custom renderer path.
+- The app has no test source set today; "Android subtitle loading" tests mean
+  creating `app/src/test` with a mocked player/track selection, not extending
+  something that exists.
+- **Critical**: `Aoyami-App` currently talks to the Dongha gateway, and its
+  `PlaybackDto` mentions `subtitles` without mapping it. This backend's routes
+  are the `aoyami v1` legacy base. Which backend owns subtitles for the app must
+  be decided before any client work.
+
+## 9. Phases (gated)
+
+| Phase | Scope | Gate |
+|:--|:--|:--|
+| A | this audit + provider feasibility | approval, decisions below |
+| B | domain model + migrations proposal + RLS | migration owner |
+| C | adapter framework + OpenSubtitles/SubDL adapters + fake-server tests | provider keys, terms check |
+| D | search aggregation + ranking + confidence/explanations, cache | C |
+| E | processing pipeline (UTF-8, language detect, SRT/ASS→VTT reuse, validation) | D |
+| F | B2 persistence, dedupe, invalidation (depends on storage project) | storage Phase B–E |
+| G | playback API routes + `episode_subtitles` default resolution | E, F |
+| H | Android Media3 wiring + delay + preference UI | app repo decision |
+| I | admin providers/jobs/coverage/invalidate | G |
+| J | hardening: quotas, per-user rate limits, SSRF regressions, orphan sweep | all |
+
+## 10. Security and compliance requirements mapped
+
+- Credentials backend-only (`ANIRAKU_OPENSUBTITLES_*`, `ANIRAKU_SUBDL_API_KEY`),
+  never in a response, never logged; provider errors mapped to stable codes.
+- Download URLs validated before fetching: host allowlist + `netguard` dial
+  guard + no redirects; size cap; MIME and content sniff; zip refused unless
+  explicitly unpacked with entry caps.
+- Object keys server-generated and validated (see `STORAGE-AUDIT.md`).
+- Per-user discovery limits so one client cannot burn the daily provider quota.
+- Attribution: provider name, external id and release name stored per file and
+  returned in the API; subtitles are re-served only to the requesting client
+  session, never redistributed in bulk.
+- Terms: OpenSubtitles requires a real `User-Agent` and honors per-account
+  download quotas; SubDL free keys are 2,000 req/day. Both must be accepted by
+  the operator before the adapters are enabled.
+
+## 11. Open questions (answer before Phase B)
+
+1. **Provider accounts**: OpenSubtitles API key (+ account for quota) and SubDL
+   key — free tier or paid? This sets the discovery budget.
+2. **Caching legality**: may downloaded subtitle files be stored in our own B2
+   and re-served to our own users, or must we always redirect to the provider's
+   temporary link? The brief says store in B2; the providers' terms need an
+   explicit read.
+3. **Storage project**: subtitle persistence depends on the B2 work
+   (`STORAGE-AUDIT.md` decisions 1–3). If storage is not approved, subtitles can
+   still be served provider-direct with no cache — say so and Phase F shrinks.
+4. **Client ownership**: which app/backend pair consumes these routes
+   (`Aoyami-App` → Dongha vs this backend).
+5. **Language detection policy**: heuristic rejection of a file that claims `id`
+   but is clearly English — should that be a hard reject or a
+   `verification: suspect` flag?
+6. **Anime/donghua naming**: accept romaji + english + native + known aliases as
+   separate search calls (4× quota) or one best-title call? Proposed: two
+   calls max (canonical + native), because quota is the scarce resource.
+
+## 12. Known limitations of this audit
+
+- No provider API key was used; endpoint shapes come from public docs, not from
+  a live call. Field coverage for Indonesian anime titles is unmeasured.
+- SubDL language codes for Indonesian are unconfirmed against
+  `language_list.json`.
+- The existing ASS→VTT conversion flattens styling; "preserve ASS styling" is
+  only possible by serving ASS to a player that renders it, which ExoPlayer does
+  not. That requirement cannot be met for the Android client without a custom
+  renderer.
+- Android findings are read-only from a different repository; no build or test
+  was run there.

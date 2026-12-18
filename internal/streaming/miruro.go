@@ -216,7 +216,7 @@ func (p *MiruroProvider) FindEpisodeSource(ctx context.Context, providerID strin
 		if t.Kind != "subtitles" || t.File == "" {
 			continue
 		}
-		sub := core.Subtitle{URL: t.File, Lang: t.Lang, Label: t.Label}
+		sub := withSubtitleFlags(core.Subtitle{URL: t.File, Lang: t.Lang, Label: t.Label}, t.Label)
 		if miruroTrackDefault(t.Default) {
 			defaultSubs = append(defaultSubs, sub)
 		} else {

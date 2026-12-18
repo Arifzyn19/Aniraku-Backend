@@ -161,6 +161,13 @@ type Subtitle struct {
 	URL   string `json:"url"`
 	Lang  string `json:"lang"`
 	Label string `json:"label"`
+	// Format is the container derived from the URL extension (vtt, srt, ass,
+	// ssa, ttml, dfxp, sub) and empty when the URL carries none. Forced and
+	// SDH are derived from the label and are separate from Lang, which keeps
+	// its historical distinguishing suffix ("en (SDH)") for existing clients.
+	Format string `json:"format,omitempty"`
+	Forced bool   `json:"forced,omitempty"`
+	SDH    bool   `json:"sdh,omitempty"`
 }
 
 type SearchResult struct {

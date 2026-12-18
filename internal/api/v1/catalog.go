@@ -208,6 +208,24 @@ func suffixTitle(t *anilist.Title, suffix string) {
 	}
 }
 
+// maxEpisodeCount bounds the generated episode list. The longest airing
+// anime in AniList's catalogue is a few thousand episodes; anything past this
+// is a corrupt count, not a real series, and must not size an allocation.
+const maxEpisodeCount = 2000
+
+// clampEpisodeCount maps any upstream episode total onto [0, maxEpisodeCount].
+// A negative count is not an episode list, it is an absence; a huge one is a
+// corrupt payload.
+func clampEpisodeCount(n int) int {
+	if n < 0 {
+		return 0
+	}
+	if n > maxEpisodeCount {
+		return maxEpisodeCount
+	}
+	return n
+}
+
 type episodesCacheEntry struct {
 	body    []byte
 	fetched time.Time
@@ -445,6 +463,16 @@ func (h *Handlers) GetEpisodes(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 		}
+	}
+	// Every stage above trusts an integer from an upstream source: AniList
+	// `episodes`, an AniZip map key, a TMDB season length, an Anisearch key.
+	// A broken or hostile response carrying a huge number used to reach
+	// make([]map[string]any, n) and the response cache. Clamp once, after all
+	// sources have had their say.
+	if clamped := clampEpisodeCount(episodeCount); clamped != episodeCount {
+		h.log.Warn().Int("id", anilistID).Int("count", episodeCount).
+			Msg("episodes: upstream count outside the accepted range, clamping")
+		episodeCount = clamped
 	}
 	mark("count")
 
