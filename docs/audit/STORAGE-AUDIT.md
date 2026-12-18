@@ -169,7 +169,7 @@ then async hard delete), `POST /api/v1/admin/storage/verify/{id}`. All behind
 | Phase | Scope | Gate |
 |:--|:--|:--|
 | A | this audit | approval + the 5 decisions below |
-| B | `internal/storage` interface + B2 SigV4 adapter + presign + key validation + unit tests with a fake server (SigV4 vectors, key rejection table) | B2 credentials |
+| B | **done** — `internal/storage` interface + B2 SigV4 adapter + presign + key validation + unit tests with a fake server (AWS test-suite vector, key rejection table) | B2 credentials for a live check |
 | C | migrations proposal + `storage_objects`/`storage_variants` reads/writes on the caller's JWT | migration owner |
 | D | upload path: single PUT + multipart + `storage_uploads` recovery + SHA-256 + size/temp bounds | scope decision (what is uploaded) |
 | E | presigned playback: mint after auth, TTL policy, Range verified against real B2, HEAD-verify size/hash before serving | D |
@@ -213,7 +213,8 @@ backend audit.
 ## Known limitations of this audit
 
 - No B2 account was touched; endpoint/region/permission facts are unverified.
-- SigV4-by-hand is proposed, not benchmarked against the SDK for edge cases
-  (chunked signing, retries, clock skew). The test vectors cover signing only.
+- SigV4-by-hand is implemented and pinned by the official `get-vanilla` test
+  vector; the fake-S3 tests cover the request lifecycle but not a live B2
+  endpoint, chunked signing, clock skew, or retry behaviour on 5xx.
 - Cost figures for 2–5 TB are not estimated here — that is a B2 pricing lookup,
   not a code fact.

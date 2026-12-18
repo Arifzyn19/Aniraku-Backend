@@ -77,6 +77,12 @@ Current lineup, states and order are documented in `docs/PROVIDERS.md` (descript
 
 There is no local catalog store. The routed catalog surface is six AniList-backed reads (`/anime/{id}`, `/episodes`, `/track`, `/logo`, `/similar`, `/relations`), cached at the edge and in-process; identity is the AniList media id. `docs/audit/CATALOG-INVENTORY.md` records what exists, the six unrouted handlers that `README.md` used to advertise, and the schema/migration decisions that block an independent catalog. `docs/audit/METADATA-INVENTORY.md` records the source precedence behind `/episodes`.
 
+## Storage boundary
+
+`internal/storage` is the object-storage seam: one `Backend` interface (streaming `Put`/`Get` with `Range`, `Head`, `Delete`, `PresignGet`, four multipart calls) and `internal/storage/b2` as the Backblaze B2 S3-compatible adapter. Nothing is wired to a handler yet; there is no route, no bucket and no credential in this service until Phase C of `docs/audit/STORAGE-AUDIT.md`.
+
+Rules the package enforces rather than documents: keys are server-generated and validated (`media/`, `subtitles/`, `artwork/` namespaces, `[a-z0-9/_.-]` only, no `..`, no `//`, no trailing slash) before anything is signed; no method accepts an ACL, so a bucket cannot be made public by a caller; `Put` verifies the declared size and sends the SHA-256 of the body as both `X-Amz-Content-Sha256` and `x-amz-meta-sha256`, so `Head` is the integrity check; a body above `MaxSinglePut` (8 MiB) must use multipart instead of being buffered; provider errors carry the operation, key and S3 error code, never the URL (a presigned query would leak a signature into logs). SigV4 is implemented on the standard library (`sigv4.go`) and pinned by the official AWS test-suite `get-vanilla` vector, so no SDK dependency was added.
+
 ## Media gateway boundary
 
 
