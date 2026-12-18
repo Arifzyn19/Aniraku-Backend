@@ -241,7 +241,7 @@ router equality.
 | B | domain model + migrations proposal + RLS | migration owner |
 | C | adapter framework + OpenSubtitles/SubDL adapters + fake-server tests — **done**, see §12 | provider keys for live use only |
 | D | search aggregation + ranking + confidence/explanations, cache — **done**, see §12 | C |
-| E | processing pipeline (UTF-8, language detect, SRT/ASS→VTT reuse, validation) | D |
+| E | processing pipeline (UTF-8, language detect, SRT/ASS→VTT reuse, validation) — **done**, see §12 | D |
 | F | B2 persistence, dedupe, invalidation (depends on storage project) | storage Phase B–E |
 | G | playback API routes + `episode_subtitles` default resolution | E, F |
 | H | Android Media3 wiring + delay + preference UI | app repo decision |
@@ -341,6 +341,32 @@ Behaviour decisions:
 - **One behaviour, one owner.** Adapters describe wire formats; the engine owns
   fan-out, ranking, caching and failure policy, so OpenSubtitles and SubDL can
   never diverge in how a partial answer is treated.
+
+### Phase E (implemented)
+
+| File | Contents |
+|:--|:--|
+| `internal/subtitles/vtt/vtt.go` | the gateway's SRT/ASS→WebVTT converter, `Sniff`, `Kind`, `IsImagePath`, `MaxRead`, extracted verbatim so both consumers share one implementation |
+| `internal/subtitles/pipeline.go` | `Process(File) (Processed, error)`: decode (UTF-8, UTF-16 with or without BOM), reject binary/non-UTF-8, convert to WebVTT, validate cue timings, count cues and duration, flag a language mismatch |
+| `internal/api/v1/subtitle_vtt.go` | now a thin wrapper over `vtt`; ~280 lines deleted, gateway behaviour and tests unchanged |
+
+Behaviour decisions:
+
+- **Decision 5 resolved as a flag, not a reject.** A file claiming `id` whose
+  text is confidently English is stored with `LanguageSuspect` and
+  `Warnings = ["language_suspect:en"]`; the claim is never rewritten. The
+  detector needs 12 recognised stopwords and a margin of 3 before it has an
+  opinion, so short cue lists are left unflagged.
+- **Only two languages are detected.** Indonesian vs English is the only
+  decision the product makes; a real classifier would be a dependency plus a
+  model file for a question nobody else asks.
+- **Validation is structural only.** Timings must parse, end must not precede
+  start, and a file with zero cues is rejected. Overlapping or out-of-order cues
+  are legal in the wild and are not rejected.
+- **Rejection is a reason code** (`empty_body`, `body_too_large`, `binary`,
+  `not_utf8`, `image_subtitle`, `unsupported_format`, `malformed_timing`,
+  `invalid_timing_range`, `no_cues`), never a prose error, so the caller can
+  record why a provider file was discarded.
 
 Still open: provider keys (decision 1), cache legality (2), storage project
 (3), client ownership (4), heuristic policy (5).
