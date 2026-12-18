@@ -83,6 +83,12 @@ There is no local catalog store. The routed catalog surface is six AniList-backe
 
 Rules the package enforces rather than documents: keys are server-generated and validated (`media/`, `subtitles/`, `artwork/` namespaces, `[a-z0-9/_.-]` only, no `..`, no `//`, no trailing slash) before anything is signed; no method accepts an ACL, so a bucket cannot be made public by a caller; `Put` verifies the declared size and sends the SHA-256 of the body as both `X-Amz-Content-Sha256` and `x-amz-meta-sha256`, so `Head` is the integrity check; a body above `MaxSinglePut` (8 MiB) must use multipart instead of being buffered; provider errors carry the operation, key and S3 error code, never the URL (a presigned query would leak a signature into logs). SigV4 is implemented on the standard library (`sigv4.go`) and pinned by the official AWS test-suite `get-vanilla` vector, so no SDK dependency was added.
 
+## Subtitle provider boundary
+
+`internal/subtitles` is the discovery seam: one `Provider` interface (`Name`, `Search`, `Download`, `Health`), an OpenSubtitles.com REST adapter, a SubDL adapter, a deterministic ranker and a shared transport. Nothing is wired to a route yet; there is no table, no bucket and no key in this service until the later phases of `docs/audit/SUBTITLE-AUDIT.md`.
+
+Rules the package enforces rather than documents: Indonesian (`id`) is the only automatic target and an adapter returns nothing when a provider has no Indonesian result, so English is never a silent substitution; `Candidate.ref` is unexported, so a result cannot carry a signed download URL to a client; every provider download URL is checked against a per-adapter HTTPS host allowlist before the request, and a SubDL path is joined to a fixed host so a provider cannot change the origin; the shared transport bounds timeout, attempts, backoff (`Retry-After` honored), a per-provider token bucket and a 5-failure circuit breaker; provider errors carry operation, status and reason code, never a URL, an API key or a response body; and the legacy OpenSubtitles XML-RPC endpoint is not implemented.
+
 ## Media gateway boundary
 
 

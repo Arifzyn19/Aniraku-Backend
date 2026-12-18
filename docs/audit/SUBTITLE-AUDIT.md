@@ -239,7 +239,7 @@ router equality.
 |:--|:--|:--|
 | A | this audit + provider feasibility | approval, decisions below |
 | B | domain model + migrations proposal + RLS | migration owner |
-| C | adapter framework + OpenSubtitles/SubDL adapters + fake-server tests | provider keys, terms check |
+| C | adapter framework + OpenSubtitles/SubDL adapters + fake-server tests — **done**, see §12 | provider keys for live use only |
 | D | search aggregation + ranking + confidence/explanations, cache | C |
 | E | processing pipeline (UTF-8, language detect, SRT/ASS→VTT reuse, validation) | D |
 | F | B2 persistence, dedupe, invalidation (depends on storage project) | storage Phase B–E |
@@ -284,7 +284,47 @@ router equality.
    separate search calls (4× quota) or one best-title call? Proposed: two
    calls max (canonical + native), because quota is the scarce resource.
 
-## 12. Known limitations of this audit
+## 12. Phase C status (implemented)
+
+`internal/subtitles` now holds the adapter framework and both adapters. No
+route, no table, no storage call — the package cannot be reached from a handler
+yet, deliberately.
+
+| File | Contents |
+|:--|:--|
+| `provider.go` | `Provider` interface, `Query`, `Candidate`, `File`, `Health`, `*Error`, `AutoLanguage = "id"`, 2 MiB file / 512 KiB search caps |
+| `transport.go` | shared client: timeout, 3 attempts, exponential backoff honoring `Retry-After`, per-provider token bucket, 5-failure circuit breaker (60 s), body cap, redirect refusal, download-host allowlist |
+| `opensubtitles.go` | REST adapter: anonymous search, login-token download, one retry after `401`, token never logged |
+| `subdl.go` | REST adapter: single query per episode, relative download path only, zip unpacked to the first subtitle entry |
+| `rank.go` | deterministic scoring: language > hash match > release > format > explicit HI/forced > popularity |
+| `subtitles_test.go` | fake TLS servers for both providers, zip and language-filter cases, breaker test, secret-leak assertions |
+
+Behaviour decisions taken while implementing:
+
+- **No English fallback in code, not just in policy.** `Search` filters to the
+  requested languages, which default to `id`; a provider with only English
+  results returns an empty slice. Test `TestOpenSubtitlesSearchOnlyIndonesian`
+  pins it.
+- **The adapter cannot emit a URL.** `Candidate.ref` is unexported, and
+  `Download` resolves it. A handler that serialises a `Candidate` cannot leak a
+  signed link.
+- **Download host is the SSRF boundary.** `fetch` rejects any scheme but HTTPS,
+  any host outside the per-adapter allowlist, and any body over the cap;
+  SubDL paths are joined to a fixed host, so a provider-controlled path cannot
+  change the origin.
+- **Errors carry no URL.** `http.Client` embeds the full request URL (with API
+  key in the query string) in transport errors; `redactError` strips it, and a
+  test asserts neither the key nor the host appears in an error string.
+- **Decision 6 resolved:** one search call per episode using the canonical
+  title (or an external id when present), not four title variants. Quota is the
+  scarce resource, and rank already prefers exact release matches.
+- **Decision 5 deferred:** no language heuristic yet; Phase E must decide
+  hard-reject vs `suspect` flag before caching a claimed-`id` file.
+
+Still open: provider keys (decision 1), cache legality (2), storage project
+(3), client ownership (4), heuristic policy (5).
+
+## 13. Known limitations of this audit
 
 - No provider API key was used; endpoint shapes come from public docs, not from
   a live call. Field coverage for Indonesian anime titles is unmeasured.
