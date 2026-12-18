@@ -240,7 +240,7 @@ router equality.
 | A | this audit + provider feasibility | approval, decisions below |
 | B | domain model + migrations proposal + RLS | migration owner |
 | C | adapter framework + OpenSubtitles/SubDL adapters + fake-server tests — **done**, see §12 | provider keys for live use only |
-| D | search aggregation + ranking + confidence/explanations, cache | C |
+| D | search aggregation + ranking + confidence/explanations, cache — **done**, see §12 | C |
 | E | processing pipeline (UTF-8, language detect, SRT/ASS→VTT reuse, validation) | D |
 | F | B2 persistence, dedupe, invalidation (depends on storage project) | storage Phase B–E |
 | G | playback API routes + `episode_subtitles` default resolution | E, F |
@@ -320,6 +320,27 @@ Behaviour decisions taken while implementing:
   scarce resource, and rank already prefers exact release matches.
 - **Decision 5 deferred:** no language heuristic yet; Phase E must decide
   hard-reject vs `suspect` flag before caching a claimed-`id` file.
+
+### Phase D (implemented)
+
+| File | Contents |
+|:--|:--|
+| `engine.go` | `Engine`: concurrent fan-out to every adapter (goroutine per provider, bounded to `maxProviders`), merge, rank, partial-failure reporting, bounded TTL cache |
+| `rank.go` | `Rank` now also fills `Candidate.Confidence` (0..100) and `Candidate.Notes` (stable codes, e.g. `language:id`, `hash_match`, `format:srt`, `downloads:1k+`) |
+
+Behaviour decisions:
+
+- **A failed provider does not fail the search.** `Result.Failed` carries
+  `{provider, code}` only, so the caller can tell "no Indonesian subtitle
+  exists" from "one provider was down". The raw error is never copied, because
+  it may embed a URL.
+- **Cache holds search results, never files.** TTL 6 h, 512 entries, oldest
+  evicted first, keyed by a canonical order-independent description of the
+  query including languages. Downloaded subtitle bytes are never cached in
+  memory.
+- **One behaviour, one owner.** Adapters describe wire formats; the engine owns
+  fan-out, ranking, caching and failure policy, so OpenSubtitles and SubDL can
+  never diverge in how a partial answer is treated.
 
 Still open: provider keys (decision 1), cache legality (2), storage project
 (3), client ownership (4), heuristic policy (5).

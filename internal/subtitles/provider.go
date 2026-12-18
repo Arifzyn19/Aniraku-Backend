@@ -86,6 +86,12 @@ type Candidate struct {
 	HashMatch       bool
 	DownloadCount   int
 
+	// Confidence (0..100) and Notes are filled by Rank, never by an adapter:
+	// they describe our judgement about the candidate, not the provider's
+	// data. Notes are stable codes, not prose.
+	Confidence int      `json:"confidence"`
+	Notes      []string `json:"notes,omitempty"`
+
 	// ref is the provider's download handle (a file id, or a relative path).
 	// It is unexported so a handler cannot accidentally serialise it; the
 	// provider's own Download resolves it.

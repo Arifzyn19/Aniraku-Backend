@@ -261,3 +261,125 @@ func TestRankDeterministicAndPrefersFit(t *testing.T) {
 		t.Fatalf("Best(nil) = %+v, want false", best)
 	}
 }
+
+// fakeProvider is a Provider with a call counter, so cache behaviour is
+// observable without inspecting engine internals.
+type fakeProvider struct {
+	name  string
+	cands []Candidate
+	err   error
+	calls int
+}
+
+func (f *fakeProvider) Name() string   { return f.name }
+func (f *fakeProvider) Health() Health { return Health{Provider: f.name} }
+func (f *fakeProvider) Search(context.Context, Query) ([]Candidate, error) {
+	f.calls++
+	return f.cands, f.err
+}
+func (f *fakeProvider) Download(context.Context, Candidate) (File, error) {
+	return File{}, &Error{Provider: f.name, Op: "download", Code: "unused"}
+}
+
+func TestEngineMergesRanksAndCaches(t *testing.T) {
+	a := &fakeProvider{name: "a", cands: []Candidate{
+		{Provider: "a", ExternalID: "1", Language: "id", Release: "Show.S01E03", Format: "srt", DownloadCount: 1200},
+	}}
+	b := &fakeProvider{name: "b", cands: []Candidate{
+		{Provider: "b", ExternalID: "2", Language: "en", Format: "srt", DownloadCount: 90000},
+		{Provider: "b", ExternalID: "3", Language: "id", HashMatch: true, Format: "srt"},
+	}}
+	e := NewEngine(a, b)
+
+	first, err := e.Search(context.Background(), Query{TMDBID: 1, Season: 1, Episode: 3})
+	if err != nil {
+		t.Fatalf("Search: %v", err)
+	}
+	if len(first.Candidates) != 3 {
+		t.Fatalf("got %d candidates, want 3", len(first.Candidates))
+	}
+	if first.Candidates[0].ExternalID != "3" || !first.Candidates[0].HashMatch {
+		t.Fatalf("hash match should rank first: %+v", first.Candidates[0])
+	}
+	if got := first.Candidates[0].Confidence; got < 60 || got > 100 {
+		t.Fatalf("confidence = %d, want 60..100", got)
+	}
+	if len(first.Candidates[0].Notes) == 0 {
+		t.Fatal("expected notes explaining the score")
+	}
+
+	second, err := e.Search(context.Background(), Query{TMDBID: 1, Season: 1, Episode: 3})
+	if err != nil {
+		t.Fatalf("Search: %v", err)
+	}
+	if !second.Cached {
+		t.Fatal("second identical search should be served from cache")
+	}
+	if a.calls != 1 || b.calls != 1 {
+		t.Fatalf("providers called %d/%d times, want 1 each", a.calls, b.calls)
+	}
+	// A different episode must not reuse the cache.
+	if _, err := e.Search(context.Background(), Query{TMDBID: 1, Season: 1, Episode: 4}); err != nil {
+		t.Fatal(err)
+	}
+	if a.calls != 2 {
+		t.Fatalf("provider called %d times, want 2", a.calls)
+	}
+}
+
+func TestEngineKeepsPartialResults(t *testing.T) {
+	good := &fakeProvider{name: "good", cands: []Candidate{
+		{Provider: "good", ExternalID: "1", Language: "id"},
+	}}
+	bad := &fakeProvider{name: "bad", err: &Error{Provider: "bad", Op: "search", Status: 503, Code: "provider_unavailable"}}
+
+	res, err := NewEngine(good, bad).Search(context.Background(), Query{TMDBID: 9})
+	if err != nil {
+		t.Fatalf("Search must not fail on one provider: %v", err)
+	}
+	if len(res.Candidates) != 1 {
+		t.Fatalf("got %d candidates, want 1", len(res.Candidates))
+	}
+	if len(res.Failed) != 1 || res.Failed[0].Provider != "bad" || res.Failed[0].Code != "provider_unavailable" {
+		t.Fatalf("unexpected failures: %+v", res.Failed)
+	}
+}
+
+func TestEngineCacheIsBounded(t *testing.T) {
+	p := &fakeProvider{name: "a"}
+	e := NewEngine(p)
+	e.max = 2
+	for i := 0; i < 6; i++ {
+		if _, err := e.Search(context.Background(), Query{TMDBID: i + 1}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if len(e.entries) != 2 || len(e.order) != 2 {
+		t.Fatalf("cache holds %d entries / %d keys, want 2/2", len(e.entries), len(e.order))
+	}
+}
+
+func TestEngineHonorsContextCancellation(t *testing.T) {
+	block := blockingProvider{done: make(chan struct{})}
+	defer close(block.done)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := NewEngine(block).Search(ctx, Query{TMDBID: 1}); err == nil {
+		t.Fatal("want context error")
+	}
+}
+
+type blockingProvider struct{ done chan struct{} }
+
+func (blockingProvider) Name() string   { return "blocking" }
+func (blockingProvider) Health() Health { return Health{Provider: "blocking"} }
+func (b blockingProvider) Search(ctx context.Context, _ Query) ([]Candidate, error) {
+	select {
+	case <-b.done:
+	case <-ctx.Done():
+	}
+	return nil, ctx.Err()
+}
+func (blockingProvider) Download(context.Context, Candidate) (File, error) { return File{}, nil }

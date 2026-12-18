@@ -85,7 +85,7 @@ Rules the package enforces rather than documents: keys are server-generated and 
 
 ## Subtitle provider boundary
 
-`internal/subtitles` is the discovery seam: one `Provider` interface (`Name`, `Search`, `Download`, `Health`), an OpenSubtitles.com REST adapter, a SubDL adapter, a deterministic ranker and a shared transport. Nothing is wired to a route yet; there is no table, no bucket and no key in this service until the later phases of `docs/audit/SUBTITLE-AUDIT.md`.
+`internal/subtitles` is the discovery seam: one `Provider` interface (`Name`, `Search`, `Download`, `Health`), an OpenSubtitles.com REST adapter, a SubDL adapter, a deterministic ranker, an `Engine` that fans out, merges and caches, and a shared transport. Nothing is wired to a route yet; there is no table, no bucket and no key in this service until the later phases of `docs/audit/SUBTITLE-AUDIT.md`.
 
 Rules the package enforces rather than documents: Indonesian (`id`) is the only automatic target and an adapter returns nothing when a provider has no Indonesian result, so English is never a silent substitution; `Candidate.ref` is unexported, so a result cannot carry a signed download URL to a client; every provider download URL is checked against a per-adapter HTTPS host allowlist before the request, and a SubDL path is joined to a fixed host so a provider cannot change the origin; the shared transport bounds timeout, attempts, backoff (`Retry-After` honored), a per-provider token bucket and a 5-failure circuit breaker; provider errors carry operation, status and reason code, never a URL, an API key or a response body; and the legacy OpenSubtitles XML-RPC endpoint is not implemented.
 
