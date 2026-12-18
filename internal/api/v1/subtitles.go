@@ -5,7 +5,9 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
+	"github.com/Aniraku/Aniraku-Backend/internal/auth"
 	"github.com/Aniraku/Aniraku-Backend/internal/config"
 	"github.com/Aniraku/Aniraku-Backend/internal/subtitles"
 )
@@ -119,6 +121,13 @@ func (h *Handlers) FetchSubtitle(w http.ResponseWriter, r *http.Request) {
 		h.respondError(w, http.StatusBadRequest, "provider and external_id are required")
 		return
 	}
+	if ok, retryAfter := h.subtitleQuota.allow(auth.GetUserID(r.Context()), time.Now()); !ok {
+		w.Header().Set("Retry-After", strconv.Itoa(int(retryAfter.Seconds())+1))
+		w.Header().Set("X-Subtitle-Reason", "user_quota")
+		h.respondError(w, http.StatusTooManyRequests, "subtitle download limit reached")
+		return
+	}
+
 	provider, ok := h.subtitles.Provider(req.Provider)
 	if !ok {
 		h.respondError(w, http.StatusNotFound, "unknown subtitle provider")

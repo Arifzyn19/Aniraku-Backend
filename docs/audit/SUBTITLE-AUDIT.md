@@ -246,7 +246,7 @@ router equality.
 | G | playback API routes + `episode_subtitles` default resolution — **routes done without persistence**, see §12 | E, F |
 | H | Android Media3 wiring + delay + preference UI | app repo decision |
 | I | admin providers/jobs/coverage/invalidate | G |
-| J | hardening: quotas, per-user rate limits, SSRF regressions, orphan sweep | all |
+| J | hardening: quotas, per-user rate limits, SSRF regressions, orphan sweep — **partial**, see §12 | all |
 
 ## 10. Security and compliance requirements mapped
 
@@ -393,6 +393,24 @@ Decisions:
   storage decision. Until then the client asks and picks.
 - **No provider keys means 503**, not an empty 200: "not configured" and "no
   Indonesian subtitle exists" must stay distinguishable.
+
+### Phase J, hardening subset (implemented)
+
+- **Per-account download quota.** `subtitleQuota` (fixed one-hour window,
+  default 30/hour, `ANIRAKU_SUBTITLE_DOWNLOAD_LIMIT`) counts *downloads*, not
+  searches, keyed by the authenticated user id. Exhausted → 429 with
+  `Retry-After` and `X-Subtitle-Reason: user_quota`. The map is capped and
+  swept by the existing janitor; a nil quota in a unit test is permissive.
+- **Cache janitor.** `Engine.Sweep` drops expired search results from the
+  five-minute handler ticker, so an idle process does not hold stale answers
+  until the next search.
+- **SSRF regressions.** Tests now pin: a provider-supplied download link to a
+  non-allowlisted host is rejected (`host_not_allowed`), and the fetcher
+  refuses `http://`, `file://`, suffix-confusion hosts
+  (`dl.example.evil`), and userinfo tricks (`dl.example@evil.example`).
+- **Probe command.** `cmd/subtitle-probe` runs a real search against the
+  configured keys and prints candidates, failures and breaker state without
+  ever printing a key. It is the evidence step before enabling the routes.
 
 Still open: provider keys (decision 1), cache legality (2), storage project
 (3), client ownership (4). Heuristic policy (5) is closed: flag, never reject.

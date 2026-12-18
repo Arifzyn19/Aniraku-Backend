@@ -134,6 +134,20 @@ routes answer 503.
 | `ANIRAKU_OPENSUBTITLES_USER_AGENT` | Must name the application; defaults to `Aoyami/<version>`. |
 | `ANIRAKU_OPENSUBTITLES_USERNAME` / `ANIRAKU_OPENSUBTITLES_PASSWORD` | Account used for downloads (quota is per account). Search works anonymously. |
 | `ANIRAKU_SUBDL_API_KEY` | SubDL key. Free tier is 2,000 requests/day. |
+| `ANIRAKU_SUBTITLE_DOWNLOAD_LIMIT` | Per-account subtitle downloads per hour. Default 30, because the provider quota is per provider account, not per user. |
 
 Credentials are never logged and never returned by an endpoint. Provider
 errors carry a reason code only.
+
+### Live probe
+
+Before enabling the routes in production, check that the providers actually have
+Indonesian subtitles for the catalogue you serve:
+
+```bash
+ANIRAKU_OPENSUBTITLES_API_KEY=... ANIRAKU_SUBDL_API_KEY=... \
+  go run ./cmd/subtitle-probe -tmdb 95479 -season 1 -episode 1
+```
+
+Exit codes: `0` candidates found, `2` no key or bad flags, `3` searched but
+nothing found. Keys are read from the environment and never printed.

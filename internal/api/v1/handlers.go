@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -83,6 +84,9 @@ type Handlers struct {
 	// External subtitle discovery (see subtitles.go). Nil when no provider
 	// credentials are configured; the routes then answer 503.
 	subtitles *subtitles.Engine
+	// Per-account download allowance; the provider quota is per provider
+	// account, so one client must not be able to spend it all.
+	subtitleQuota *subtitleQuota
 
 	// Root context for the background workers this handler owns. Stop cancels
 	// it and waits (bounded) for the workers to return; see Stop.
@@ -221,6 +225,13 @@ func NewHandlers(cfg *config.Config, log zerolog.Logger) *Handlers {
 	}
 	h.anilistClient = newAnilistClient(h)
 	h.subtitles = newSubtitleEngine(cfg, h.httpClient)
+	subtitleDownloads := 30
+	if v := os.Getenv("ANIRAKU_SUBTITLE_DOWNLOAD_LIMIT"); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n > 0 {
+			subtitleDownloads = n
+		}
+	}
+	h.subtitleQuota = newSubtitleQuota(subtitleDownloads, time.Hour)
 	// Opaque media links: when PROXY_LINK_KEY is set (32-byte hex), /servers
 	// and /stream mint /proxy?k= tokens sealing raw URLs + scraper cookies;
 	// the proxy resolves them server-side. Unset = legacy raw-URL responses.
@@ -272,6 +283,10 @@ func NewHandlers(cfg *config.Config, log zerolog.Logger) *Handlers {
 			// grew with every unique query for the process lifetime).
 			h.anilistClient.evictStale()
 			h.anilistClient.evictOldest()
+			if h.subtitles != nil {
+				h.subtitles.Sweep()
+			}
+			h.subtitleQuota.sweep(time.Now())
 		}
 	}()
 

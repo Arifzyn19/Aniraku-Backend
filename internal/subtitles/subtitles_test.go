@@ -383,3 +383,46 @@ func (b blockingProvider) Search(ctx context.Context, _ Query) ([]Candidate, err
 	return nil, ctx.Err()
 }
 func (blockingProvider) Download(context.Context, Candidate) (File, error) { return File{}, nil }
+
+func TestOpenSubtitlesRejectsForeignDownloadLink(t *testing.T) {
+	mux := http.NewServeMux()
+	srv := httptest.NewTLSServer(mux)
+	defer srv.Close()
+	mux.HandleFunc("/api/v1/login", func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, `{"token":"t"}`)
+	})
+	mux.HandleFunc("/api/v1/download", func(w http.ResponseWriter, r *http.Request) {
+		// A compromised or misbehaving provider can answer any URL.
+		io.WriteString(w, `{"link":"https://evil.example/sub.srt","file_name":"x.srt"}`)
+	})
+	ad, err := NewOpenSubtitles(OpenSubtitlesConfig{
+		APIKey: "k", UserAgent: "ua", Username: "u", Password: "p",
+		BaseURL: srv.URL, Client: srv.Client(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = ad.Download(context.Background(), Candidate{Provider: "opensubtitles", ref: "7"})
+	if e, ok := err.(*Error); !ok || e.Code != "host_not_allowed" {
+		t.Fatalf("got %v, want host_not_allowed", err)
+	}
+}
+
+func TestFetchRejectsUnsafeURLs(t *testing.T) {
+	tr := newTransport(transportConfig{
+		provider: "x", baseURL: "https://api.example", downloadHosts: []string{"dl.example"},
+	})
+	cases := []string{
+		"http://dl.example/a.srt",         // scheme downgrade
+		"file:///etc/passwd",              // scheme
+		"https://dl.example.evil/a.srt",   // suffix confusion
+		"https://user@evil.example/a.srt", // embedded host
+		"https://dl.example@evil.example/a.srt",
+		"https://evil.example/a.srt",
+	}
+	for _, raw := range cases {
+		if _, err := tr.fetch(context.Background(), raw, 1024); err == nil {
+			t.Errorf("%s was accepted, want rejection", raw)
+		}
+	}
+}

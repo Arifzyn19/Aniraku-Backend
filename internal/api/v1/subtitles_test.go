@@ -133,3 +133,11 @@ func TestFetchSubtitleRejectsUnknownProvider(t *testing.T) {
 		t.Fatalf("status = %d, want 404", rec.Code)
 	}
 }
+
+// postSubtitleFile drives the fetch handler the way the router does.
+func postSubtitleFile(h *Handlers, body string) *httptest.ResponseRecorder {
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/subtitles/file", strings.NewReader(body))
+	h.FetchSubtitle(rec, req)
+	return rec
+}

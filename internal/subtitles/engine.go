@@ -157,6 +157,29 @@ func (e *Engine) Health() []Health {
 	return out
 }
 
+// Sweep drops expired cache entries without waiting for the next search. The
+// handler janitor calls it so an idle process does not hold stale results.
+func (e *Engine) Sweep() {
+	now := e.now()
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if len(e.entries) == 0 {
+		return
+	}
+	for k, ent := range e.entries {
+		if now.After(ent.expires) {
+			delete(e.entries, k)
+		}
+	}
+	kept := e.order[:0]
+	for _, k := range e.order {
+		if _, ok := e.entries[k]; ok {
+			kept = append(kept, k)
+		}
+	}
+	e.order = kept
+}
+
 // Invalidate drops the cached answers for one query, for when the caller knows
 // the provider changed.
 func (e *Engine) Invalidate(q Query) {
