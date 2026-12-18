@@ -426,3 +426,92 @@ func TestFetchRejectsUnsafeURLs(t *testing.T) {
 		}
 	}
 }
+
+func TestSubDLFallsBackToTitle(t *testing.T) {
+	var tmdbCalls, titleCalls int
+	mux := http.NewServeMux()
+	srv := httptest.NewTLSServer(mux)
+	defer srv.Close()
+	mux.HandleFunc("/api/v1/subtitles", func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		if q.Get("tmdb_id") != "" {
+			tmdbCalls++
+			io.WriteString(w, `{"status":true,"subtitles":[]}`)
+			return
+		}
+		titleCalls++
+		if q.Get("film_name") != "Renegade Immortal" {
+			t.Errorf("film_name = %q", q.Get("film_name"))
+		}
+		io.WriteString(w, `{"status":true,"subtitles":[
+			{"name":"Renegade.Immortal.S01E106.id.srt","language":"ID","url":"/x/id.zip","season":1,"episode":106}]}`)
+	})
+	ad, err := NewSubDL(SubDLConfig{APIKey: "k", BaseURL: srv.URL, Client: srv.Client()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cands, err := ad.Search(context.Background(), Query{
+		TMDBID: 223911, Season: 1, Episode: 106, Titles: []string{"Renegade Immortal"},
+	})
+	if err != nil {
+		t.Fatalf("Search: %v", err)
+	}
+	if tmdbCalls != 1 || titleCalls != 1 {
+		t.Fatalf("calls tmdb=%d title=%d, want 1/1", tmdbCalls, titleCalls)
+	}
+	if len(cands) != 1 || cands[0].Language != "id" {
+		t.Fatalf("unexpected candidates: %+v", cands)
+	}
+}
+
+func TestSubDLNoRetryWhenIDHits(t *testing.T) {
+	var calls int
+	mux := http.NewServeMux()
+	srv := httptest.NewTLSServer(mux)
+	defer srv.Close()
+	mux.HandleFunc("/api/v1/subtitles", func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		io.WriteString(w, `{"status":true,"subtitles":[
+			{"name":"Show.S01E03.id.srt","language":"ID","url":"/x/id.zip","season":1,"episode":3}]}`)
+	})
+	ad, err := NewSubDL(SubDLConfig{APIKey: "k", BaseURL: srv.URL, Client: srv.Client()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = ad.Search(context.Background(), Query{TMDBID: 1, Season: 1, Episode: 3, Titles: []string{"Show"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if calls != 1 {
+		t.Fatalf("calls = %d, want 1", calls)
+	}
+}
+
+// The provider embeds its api_key in the download path. That value is ours and
+// is serialised to clients as external_id, so it must be stripped.
+func TestSubDLExternalIDHasNoAPIKey(t *testing.T) {
+	mux := http.NewServeMux()
+	srv := httptest.NewTLSServer(mux)
+	defer srv.Close()
+	mux.HandleFunc("/api/v1/subtitles", func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, `{"status":true,"subtitles":[
+			{"name":"Show.S01E01.id.srt","language":"ID","url":"/subtitle/1-2.zip?api_key=SECRETKEY","season":1,"episode":1}]}`)
+	})
+	ad, err := NewSubDL(SubDLConfig{APIKey: "SECRETKEY", BaseURL: srv.URL, Client: srv.Client()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cands, err := ad.Search(context.Background(), Query{TMDBID: 1, Season: 1, Episode: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cands) != 1 {
+		t.Fatalf("candidates = %d, want 1", len(cands))
+	}
+	if strings.Contains(cands[0].ExternalID, "SECRETKEY") || strings.Contains(cands[0].ExternalID, "?") {
+		t.Fatalf("external_id leaks query: %q", cands[0].ExternalID)
+	}
+	if !strings.Contains(cands[0].ref, "api_key=SECRETKEY") {
+		t.Fatalf("download ref lost the key it needs: %q", cands[0].ref)
+	}
+}

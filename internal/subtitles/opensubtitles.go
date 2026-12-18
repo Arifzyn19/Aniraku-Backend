@@ -83,6 +83,21 @@ func (o *OpenSubtitles) Name() string { return "opensubtitles" }
 func (o *OpenSubtitles) Health() Health { return o.t.Health() }
 
 func (o *OpenSubtitles) Search(ctx context.Context, q Query) ([]Candidate, error) {
+	cands, err := o.search(ctx, q, false)
+	if err != nil || len(cands) > 0 {
+		return cands, err
+	}
+	// A donghua with a TMDB id but no subtitle keyed to it still has a
+	// title; one retry is the difference between "nothing" and the file.
+	if q.TMDBID > 0 || q.IMDbID != "" {
+		if name := firstNonEmpty(q.Titles, []string{q.Release}); name != "" {
+			return o.search(ctx, q, true)
+		}
+	}
+	return cands, nil
+}
+
+func (o *OpenSubtitles) search(ctx context.Context, q Query, byTitle bool) ([]Candidate, error) {
 	langs := q.LanguagesOrDefault()
 	params := url.Values{}
 	params.Set("languages", strings.Join(langs, ","))
@@ -90,6 +105,8 @@ func (o *OpenSubtitles) Search(ctx context.Context, q Query) ([]Candidate, error
 	params.Set("order_direction", "desc")
 
 	switch {
+	case byTitle:
+		params.Set("query", firstNonEmpty(q.Titles, []string{q.Release}))
 	case q.TMDBID > 0:
 		params.Set("tmdb_id", strconv.Itoa(q.TMDBID))
 		if q.Season > 0 {

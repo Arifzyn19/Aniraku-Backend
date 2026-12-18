@@ -74,10 +74,32 @@ func (s *SubDL) Name() string { return "subdl" }
 func (s *SubDL) Health() Health { return s.t.Health() }
 
 func (s *SubDL) Search(ctx context.Context, q Query) ([]Candidate, error) {
+	cands, err := s.search(ctx, q, false)
+	if err != nil {
+		return nil, err
+	}
+	if len(cands) > 0 {
+		return cands, nil
+	}
+	// Donghua and long-running anime often have no TMDB/IMDb mapping on
+	// SubDL, or the mapping exists without episodes. One title retry is
+	// cheap (the free key allows 2,000 searches a day) and is the
+	// difference between "nothing" and the actual file.
+	if q.TMDBID > 0 || q.IMDbID != "" {
+		if name := firstNonEmpty(q.Titles, []string{q.Release}); name != "" {
+			return s.search(ctx, q, true)
+		}
+	}
+	return cands, nil
+}
+
+func (s *SubDL) search(ctx context.Context, q Query, byTitle bool) ([]Candidate, error) {
 	params := url.Values{}
 	params.Set("api_key", s.cfg.APIKey)
 	params.Set("languages", strings.ToUpper(strings.Join(q.LanguagesOrDefault(), ",")))
-	if q.TMDBID > 0 {
+	if byTitle {
+		params.Set("film_name", firstNonEmpty(q.Titles, []string{q.Release}))
+	} else if q.TMDBID > 0 {
 		params.Set("tmdb_id", strconv.Itoa(q.TMDBID))
 	} else if q.IMDbID != "" {
 		params.Set("imdb_id", strings.TrimPrefix(q.IMDbID, "tt"))
@@ -120,7 +142,7 @@ func (s *SubDL) Search(ctx context.Context, q Query) ([]Candidate, error) {
 		release := strings.TrimSuffix(r.Name, formatExt(r.Name))
 		cands = append(cands, Candidate{
 			Provider:   "subdl",
-			ExternalID: r.URL,
+			ExternalID: publicRef(r.URL),
 			Language:   lang,
 			Release:    release,
 			Format:     formatFromName(r.Name),
@@ -180,6 +202,16 @@ type subdlResponse struct {
 		Episode  int    `json:"episode"`
 		Forced   bool   `json:"forced"`
 	} `json:"subtitles"`
+}
+
+// publicRef strips a query or fragment a provider may embed in a download
+// path: SubDL returns "/subtitle/x.zip?api_key=...", and that key is ours. The
+// value reaches clients as external_id, so it must never carry credentials.
+func publicRef(raw string) string {
+	if i := strings.IndexAny(raw, "?#"); i >= 0 {
+		return raw[:i]
+	}
+	return raw
 }
 
 func isZip(b []byte) bool {
