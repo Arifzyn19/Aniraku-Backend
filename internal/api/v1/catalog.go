@@ -226,6 +226,18 @@ func clampEpisodeCount(n int) int {
 	return n
 }
 
+// airedEpisodeCount caps an announced total at the aired frontier reported by
+// nextAiringEpisode. Unaired episodes have no provider source anywhere, so
+// listing them only produces guaranteed-empty playback requests. Unknown
+// totals (0) and non-RELEASING callers are left alone: only airing shows can
+// announce more than they have.
+func airedEpisodeCount(announced, nextAiring int) int {
+	if announced <= 0 || nextAiring <= 1 || nextAiring-1 >= announced {
+		return announced
+	}
+	return nextAiring - 1
+}
+
 type episodesCacheEntry struct {
 	body    []byte
 	fetched time.Time
@@ -410,6 +422,18 @@ func (h *Handlers) GetEpisodes(w http.ResponseWriter, r *http.Request) {
 		if episodeCount == 0 {
 			if status, ok := media["status"].(string); ok && (status == "RELEASING" || status == "NOT_YET_RELEASED") {
 				episodeCount = 12
+			}
+		}
+	}
+
+	// An airing show announces the full cour in `episodes` long before it airs.
+	// The real frontier is nextAiringEpisode - 1: AniList 137653 announced 180
+	// while 171 had aired, so /episodes offered nine episodes that no provider
+	// carries and every one of them resolved to an empty server list.
+	if status, ok := media["status"].(string); ok && strings.EqualFold(status, "RELEASING") {
+		if nae, ok := media["nextAiringEpisode"].(map[string]any); ok {
+			if ep, ok := nae["episode"].(float64); ok {
+				episodeCount = airedEpisodeCount(episodeCount, int(ep))
 			}
 		}
 	}
