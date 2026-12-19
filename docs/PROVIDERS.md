@@ -261,7 +261,11 @@ Three reviews, all required, all recorded in the PR that adds the family:
   the content it serves must be licensable in the jurisdictions the service
   is offered in. "The API is public" is not a licence. If the answer is
   unclear, the provider stays out; a removed family keeps a `removed` error
-  rather than silently disappearing.
+  rather than silently disappearing. Record the answer as a provider
+  eligibility record (`docs/streaming/provider-eligibility/` in the
+  extension pack: permission, licensing position, hosts, takedown contact,
+  robots snapshot, no-bypass attestation). A provider without a completed
+  record is ineligible, not "pending".
 - **Reliability.** Live probe evidence from the deployment egress
   (`ANIRAKU_LIVE_PROBE=1`), not from a laptop and not from parsing success
   alone. State the observed resolve latency, the failure shape when the
