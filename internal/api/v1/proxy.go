@@ -25,6 +25,51 @@ import (
 	"golang.org/x/net/publicsuffix"
 )
 
+// mediaInfo returns the AniList format ("TV", "MOVIE", "OVA", ...) and
+// announced episode total for a title. Both are zero on failure. The AniList
+// client caches the answer, so repeated movie requests cost one round trip per
+// cache window.
+func (h *Handlers) mediaInfo(ctx context.Context, id int) (string, int) {
+	if h.anilistClient == nil {
+		return "", 0
+	}
+	raw, err := h.anilistClient.do(ctx, `query ($id: Int) { Media(id: $id, type: ANIME) { format episodes } }`, map[string]any{"id": id})
+	if err != nil {
+		return "", 0
+	}
+	var result struct {
+		Data struct {
+			Media struct {
+				Format   string `json:"format"`
+				Episodes int    `json:"episodes"`
+			} `json:"Media"`
+		} `json:"data"`
+	}
+	if json.Unmarshal(raw, &result) != nil {
+		return "", 0
+	}
+	return result.Data.Media.Format, result.Data.Media.Episodes
+}
+
+// effectiveEpisode resolves the episode number a request really plays. A
+// movie has exactly one episode and clients commonly omit the number, so
+// episode 0 (or absent) is accepted for a MOVIE or any single-episode title
+// (many Chinese "movies" are ONA with one episode) and resolves to 1.
+// Everything else keeps requiring a positive number, and negatives are never
+// valid.
+func effectiveEpisode(format string, total, episode int) (int, bool) {
+	if episode < 0 {
+		return 0, false
+	}
+	if episode > 0 {
+		return episode, true
+	}
+	if strings.EqualFold(format, "MOVIE") || total == 1 {
+		return 1, true
+	}
+	return 0, false
+}
+
 func (h *Handlers) Stream(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, 4096)
 	var req core.StreamRequest
@@ -33,16 +78,9 @@ func (h *Handlers) Stream(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if req.AnimeID == 0 || req.Episode == 0 {
+	if req.AnimeID == 0 || req.Episode < 0 {
 		h.respondError(w, http.StatusBadRequest, "animeId and episode are required")
 		return
-	}
-
-	if req.Lang == "" {
-		req.Lang = "sub"
-	}
-	if req.Quality == "" {
-		req.Quality = "auto"
 	}
 
 	ctx := r.Context()
@@ -51,6 +89,26 @@ func (h *Handlers) Stream(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
 	defer cancel()
+
+	// Movies have exactly one episode, and clients routinely omit the number
+	// for them. Accept 0/absent for MOVIE only, resolving it to episode 1;
+	// every other format still requires a positive number.
+	if req.Episode == 0 {
+		format, total := h.mediaInfo(ctx, req.AnimeID)
+		episode, ok := effectiveEpisode(format, total, 0)
+		if !ok {
+			h.respondError(w, http.StatusBadRequest, "animeId and episode are required")
+			return
+		}
+		req.Episode = episode
+	}
+
+	if req.Lang == "" {
+		req.Lang = "sub"
+	}
+	if req.Quality == "" {
+		req.Quality = "auto"
+	}
 
 	// AniList-keyed: the frontend sends AniList IDs and the Anikoto resolver
 	// maps them directly. MAL IDs are normalized to AniList IDs at the search
@@ -255,7 +313,7 @@ func (h *Handlers) GetServers(w http.ResponseWriter, r *http.Request) {
 	lang := r.URL.Query().Get("lang")
 	genresStr := r.URL.Query().Get("genres")
 
-	if idStr == "" || epStr == "" {
+	if idStr == "" {
 		h.respondError(w, http.StatusBadRequest, "animeId and episode are required")
 		return
 	}
@@ -268,8 +326,15 @@ func (h *Handlers) GetServers(w http.ResponseWriter, r *http.Request) {
 		h.respondError(w, http.StatusBadRequest, "invalid animeId")
 		return
 	}
-	episode, err := strconv.Atoi(epStr)
-	if err != nil {
+	episode := 0
+	if epStr != "" {
+		episode, err = strconv.Atoi(epStr)
+		if err != nil {
+			h.respondError(w, http.StatusBadRequest, "invalid episode")
+			return
+		}
+	}
+	if episode < 0 {
 		h.respondError(w, http.StatusBadRequest, "invalid episode")
 		return
 	}
@@ -292,6 +357,18 @@ func (h *Handlers) GetServers(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Query().Get("refresh") == "1" || r.URL.Query().Get("refresh") == "true" {
 		ctx = streaming.WithRefresh(ctx)
 	}
+
+	// Same movie rule as POST /stream: one episode, number optional.
+	if episode == 0 {
+		format, total := h.mediaInfo(ctx, animeID)
+		ep, ok := effectiveEpisode(format, total, 0)
+		if !ok {
+			h.respondError(w, http.StatusBadRequest, "animeId and episode are required")
+			return
+		}
+		episode = ep
+	}
+
 	// AniList-keyed; IDs are normalized at the search boundary.
 	anilistID := animeID
 

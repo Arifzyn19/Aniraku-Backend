@@ -253,8 +253,12 @@ paths:
           schema: { type: integer }
         - name: episode
           in: query
-          required: true
-          schema: { type: integer }
+          required: false
+          description: >-
+            Required for everything except movies; a MOVIE or any
+            single-episode title accepts 0 or absent and resolves as
+            episode 1.
+          schema: { type: integer, minimum: 0 }
         - name: lang
           in: query
           schema: { type: string, default: sub, enum: [sub, dub] }
@@ -976,10 +980,16 @@ components:
 
     StreamRequest:
       type: object
-      required: [animeId, episode]
+      required: [animeId]
       properties:
         animeId: { type: integer, description: AniList ID }
-        episode: { type: integer, minimum: 1 }
+        episode:
+          type: integer
+          minimum: 0
+          description: >-
+            Episode number. Required for everything except movies: for a
+            MOVIE or any single-episode title, 0 or absent is accepted and
+            resolves as episode 1.
         provider:
           type: string
           description: Optional specific provider (anikoto | animex | zoko | nin | kaa | animegg | aniwaves | vidnest | megavid | flixcloud | zenbu | anv | anixo).
