@@ -21,6 +21,7 @@ type RateLimiter struct {
 	maxVisitors int
 	stop        chan struct{}
 	stopped     bool
+	children    []*RateLimiter
 }
 
 func NewRateLimiter(rate, burst int, interval time.Duration) *RateLimiter {
@@ -36,6 +37,14 @@ func NewRateLimiter(rate, burst int, interval time.Duration) *RateLimiter {
 	return rl
 }
 
+// AlsoStop ties another limiter's lifetime to this one, so the single Stop
+// call on shutdown covers every limiter the router created.
+func (rl *RateLimiter) AlsoStop(child *RateLimiter) {
+	rl.mu.Lock()
+	rl.children = append(rl.children, child)
+	rl.mu.Unlock()
+}
+
 // Stop halts the background cleanup goroutine. Call on server shutdown to
 // avoid leaking a goroutine on every restart.
 func (rl *RateLimiter) Stop() {
@@ -46,7 +55,12 @@ func (rl *RateLimiter) Stop() {
 	}
 	rl.stopped = true
 	close(rl.stop)
+	children := rl.children
+	rl.children = nil
 	rl.mu.Unlock()
+	for _, c := range children {
+		c.Stop()
+	}
 }
 
 func (rl *RateLimiter) cleanup() {
@@ -75,10 +89,19 @@ func (rl *RateLimiter) cleanup() {
 }
 
 func (rl *RateLimiter) allow(ip string) bool {
+	return rl.allowN(ip, 1)
+}
+
+// allowN spends n tokens from the key's bucket. n > burst is clamped to the
+// burst so an expensive call can never lock the key out forever.
+func (rl *RateLimiter) allowN(key string, n int) bool {
+	if n < 1 {
+		n = 1
+	}
 	rl.mu.Lock()
 	defer rl.mu.Unlock()
 
-	v, exists := rl.visitors[ip]
+	v, exists := rl.visitors[key]
 	now := time.Now()
 
 	if !exists {
@@ -97,7 +120,11 @@ func (rl *RateLimiter) allow(ip string) bool {
 				delete(rl.visitors, oldestIP)
 			}
 		}
-		rl.visitors[ip] = &visitor{tokens: rl.burst - 1, lastSeen: now}
+		tokens := rl.burst - n
+		if tokens < 0 {
+			tokens = 0
+		}
+		rl.visitors[key] = &visitor{tokens: tokens, lastSeen: now}
 		return true
 	}
 
@@ -111,24 +138,49 @@ func (rl *RateLimiter) allow(ip string) bool {
 		v.lastSeen = now
 	}
 
-	if v.tokens > 0 {
-		v.tokens--
+	if v.tokens >= n {
+		v.tokens -= n
 		return true
 	}
 	return false
 }
 
+// Middleware limits every request by client IP.
 func (rl *RateLimiter) Middleware(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		host, _, err := net.SplitHostPort(r.RemoteAddr)
-		if err != nil {
-			host = r.RemoteAddr
-		}
-		if !rl.allow(host) {
-			w.Header().Set("Retry-After", "1")
-			http.Error(w, "rate limit exceeded", http.StatusTooManyRequests)
-			return
-		}
-		next.ServeHTTP(w, r)
-	})
+	return rl.MiddlewareBy(nil)(next)
+}
+
+// MiddlewareBy limits by the key derive returns for a request (the
+// authenticated user ID on account routes, so one user cannot spend another's
+// budget and a shared NAT IP is not one bucket). A nil derive, or an empty
+// key, falls back to the client IP exactly as Middleware did.
+func (rl *RateLimiter) MiddlewareBy(derive func(*http.Request) string) func(http.Handler) http.Handler {
+	return rl.MiddlewareByCost(derive, 1)
+}
+
+// MiddlewareByCost is MiddlewareBy where each request spends cost tokens, for
+// expensive operations (import/export/sync) that should exhaust a user's
+// budget faster than a cheap read.
+func (rl *RateLimiter) MiddlewareByCost(derive func(*http.Request) string, cost int) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			key := ""
+			if derive != nil {
+				key = derive(r)
+			}
+			if key == "" {
+				host, _, err := net.SplitHostPort(r.RemoteAddr)
+				if err != nil {
+					host = r.RemoteAddr
+				}
+				key = host
+			}
+			if !rl.allowN(key, cost) {
+				w.Header().Set("Retry-After", "1")
+				http.Error(w, "rate limit exceeded", http.StatusTooManyRequests)
+				return
+			}
+			next.ServeHTTP(w, r)
+		})
+	}
 }

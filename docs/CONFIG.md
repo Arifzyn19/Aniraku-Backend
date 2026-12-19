@@ -48,7 +48,7 @@ Read once at first use rather than through `config.Config`, but still fixed for 
 - `ANIRAKU_CORS_ORIGINS`, `ANIRAKU_PROXY_CDN_ALLOWLIST`, `ANIRAKU_DYNAMIC_CDN_FILE`
 - `ANIRAKU_SEGMENT_PROXY`, `ANIRAKU_SEGMENT_RELAY_URL`, `ANIRAKU_SEGMENT_RELAY_KEY`, `PROXY_LINK_KEY`
 - `ANIRAKU_MIRURO_BASE`, `ANIRAKU_REANIME_BASE`, `ANIRAKU_SUPAPLAY_BASE`, `ANIRAKU_MEGAPLAY_WORKER`
-- `ANIRAKU_RATE_LIMIT`, `ANIRAKU_RATE_BURST`, `ANIRAKU_PROXY_MAX_STREAMS`
+- `ANIRAKU_RATE_LIMIT`, `ANIRAKU_RATE_BURST`, `ANIRAKU_SYNC_RATE_LIMIT`, `ANIRAKU_SYNC_RATE_BURST`, `ANIRAKU_PROXY_MAX_STREAMS`
 - `ANIRAKU_ENABLE_PPROF`
 
 Runtime-mutable state (not configuration): the dynamic-CDN allowlist snapshot on disk (`data/dynamic_cdn.json` by default) and all in-memory caches. They are learned during operation and are not operator inputs.
@@ -106,8 +106,10 @@ There is no service-role request path for user data: account handlers call Supab
 
 | Env | Default | Effect |
 |---|---|---|
-| `ANIRAKU_RATE_LIMIT` | `30` | Requests/s per derived client IP, every route |
+| `ANIRAKU_RATE_LIMIT` | `30` | Requests/s per derived client IP (public routes) or per JWT user (account routes) |
 | `ANIRAKU_RATE_BURST` | `60` | Burst bucket size |
+| `ANIRAKU_SYNC_RATE_LIMIT` | `6` | Extra per-user bucket for import/export/sync-update, tokens per minute |
+| `ANIRAKU_SYNC_RATE_BURST` | `6` | Burst for that bucket |
 | `ANIRAKU_PROXY_MAX_STREAMS` | `512` | Concurrent upstream proxy fills; `0` disables the limiter |
 | `ANIRAKU_PROXY_CDN_ALLOWLIST` | empty | Extra CDN suffixes/hosts for the media proxy |
 | `ANIRAKU_DYNAMIC_CDN_FILE` | `data/dynamic_cdn.json` | Persisted learned-host snapshot |

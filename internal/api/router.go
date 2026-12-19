@@ -67,6 +67,14 @@ func NewRouter(cfg *config.Config, log zerolog.Logger) (*chi.Mux, *middleware.Ra
 		envInt("ANIRAKU_RATE_BURST", 60),
 		time.Second)
 
+	// Stricter bucket for expensive account operations (import/export/sync
+	// push), applied on top of the general limiter: 6 per minute per user.
+	syncLimiter := middleware.NewRateLimiter(
+		envInt("ANIRAKU_SYNC_RATE_LIMIT", 6),
+		envInt("ANIRAKU_SYNC_RATE_BURST", 6),
+		time.Minute)
+	rl.AlsoStop(syncLimiter)
+
 	// The media proxy has NO per-IP request rate limiter by design
 	// (2026-10-31): playback is bursty by nature (3-6 parallel segments +
 	// playlist refreshes + prewarm HEADs per viewer), 1000+ concurrent
@@ -118,19 +126,34 @@ func NewRouter(cfg *config.Config, log zerolog.Logger) (*chi.Mux, *middleware.Ra
 
 	// Auth-required endpoints (rate limited)
 	r.Group(func(r chi.Router) {
+		// IP bucket first: an unauthenticated flood (bad or missing JWT)
+		// must still be limited before any token verification work.
 		r.Use(rl.Middleware)
 		r.Use(jsonCompress)
 		r.Use(authMiddleware)
+		// Then a per-user bucket keyed by the verified JWT subject: one user
+		// cannot spend another's budget and a shared NAT address is not a
+		// single bucket.
+		r.Use(rl.MiddlewareBy(func(req *http.Request) string {
+			return auth.GetUserID(req.Context())
+		}))
 
 		r.Post("/api/v1/anime/{id}/progress", h.SaveAnimeProgress)
 		r.Post("/api/v1/anime/{animeId}/episode/{episode}/rating", h.SaveEpisodeRating)
 		r.Get("/api/v1/anime/{animeId}/ratings", h.GetEpisodeRatings)
 		r.Get("/api/v1/continue-watching", h.GetContinueWatching)
-		r.Post("/api/v1/import/mal", h.ImportMAL)
-		r.Post("/api/v1/import/anilist", h.ImportAniList)
+		// Expensive operations carry the stricter per-user bucket too: an
+		// import walks thousands of rows through PostgREST and an export
+		// pages the whole history, so a handful per minute is generous for
+		// a human and useless for a loop.
+		expensive := syncLimiter.MiddlewareBy(func(req *http.Request) string {
+			return auth.GetUserID(req.Context())
+		})
+		r.With(expensive).Post("/api/v1/import/mal", h.ImportMAL)
+		r.With(expensive).Post("/api/v1/import/anilist", h.ImportAniList)
 		r.Get("/api/v1/import/{jobId}", h.ImportStatus)
-		r.Post("/api/v1/export/mal", h.ExportMAL)
-		r.Post("/api/v1/export/anilist", h.ExportAniList)
+		r.With(expensive).Post("/api/v1/export/mal", h.ExportMAL)
+		r.With(expensive).Post("/api/v1/export/anilist", h.ExportAniList)
 		r.Get("/api/v1/profile/{username}", h.GetProfile)
 		r.Put("/api/v1/profile", h.UpdateProfile)
 		r.Post("/api/v1/favorites", h.AddFavorite)
@@ -149,7 +172,7 @@ func NewRouter(cfg *config.Config, log zerolog.Logger) (*chi.Mux, *middleware.Ra
 		r.Post("/api/v1/sync/callback", h.SyncCallbackGeneric)
 		r.Post("/api/v1/sync/{provider}/callback", h.SyncCallback)
 		r.Delete("/api/v1/sync/{provider}", h.SyncDisconnect)
-		r.Post("/api/v1/sync/update", h.SyncUpdate)
+		r.With(expensive).Post("/api/v1/sync/update", h.SyncUpdate)
 		r.Put("/api/v1/sync/score", h.SyncScore)
 	})
 

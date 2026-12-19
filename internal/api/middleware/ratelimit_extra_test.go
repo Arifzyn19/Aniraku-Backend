@@ -107,3 +107,71 @@ func TestRateLimiterMiddleware(t *testing.T) {
 		t.Error("missing Retry-After on 429")
 	}
 }
+
+// TestRateLimiterByUserKey: with a derived key, two requests from the same IP
+// but different users get independent buckets, and one user's exhaustion does
+// not block the other.
+func TestRateLimiterByUserKey(t *testing.T) {
+	rl := NewRateLimiter(1, 1, time.Hour)
+	user := ""
+	handler := rl.MiddlewareBy(func(r *http.Request) string { return user })(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+
+	req := func() int {
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
+		return rec.Code
+	}
+
+	user = "alice"
+	if c := req(); c != http.StatusOK {
+		t.Fatalf("alice first: %d", c)
+	}
+	if c := req(); c != http.StatusTooManyRequests {
+		t.Fatalf("alice second: %d, want 429", c)
+	}
+	user = "bob" // same IP, different subject
+	if c := req(); c != http.StatusOK {
+		t.Fatalf("bob first: %d, want 200 despite alice being exhausted", c)
+	}
+}
+
+// TestRateLimiterAllowN: an expensive call spends several tokens at once and
+// is clamped to the burst instead of locking the key forever.
+func TestRateLimiterAllowN(t *testing.T) {
+	rl := &RateLimiter{
+		visitors:    map[string]*visitor{},
+		rate:        1,
+		burst:       5,
+		interval:    time.Hour,
+		maxVisitors: 10,
+	}
+	if !rl.allowN("u", 3) {
+		t.Fatal("3 of 5 tokens should pass")
+	}
+	if rl.allowN("u", 3) {
+		t.Fatal("second 3-token call must fail with 2 left")
+	}
+	if !rl.allowN("u", 2) {
+		t.Fatal("exactly 2 remaining should pass")
+	}
+	// n larger than the burst is clamped, never a permanent denial.
+	if !rl.allowN("v", 99) {
+		t.Fatal("cost above burst should be clamped, not denied")
+	}
+}
+
+// TestRateLimiterAlsoStop: stopping the parent stops the children too, so
+// shutdown never leaks a cleanup goroutine.
+func TestRateLimiterAlsoStop(t *testing.T) {
+	parent := NewRateLimiter(1, 1, time.Second)
+	child := NewRateLimiter(1, 1, time.Second)
+	parent.AlsoStop(child)
+	parent.Stop()
+	child.mu.Lock()
+	stopped := child.stopped
+	child.mu.Unlock()
+	if !stopped {
+		t.Fatal("child limiter not stopped with its parent")
+	}
+	parent.Stop() // idempotent
+}
