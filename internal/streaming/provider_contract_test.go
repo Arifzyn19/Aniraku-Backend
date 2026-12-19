@@ -64,6 +64,12 @@ func TestProviderManifestCapabilitiesMatchRecord(t *testing.T) {
 		if (p.Collect != nil) != containsString(m.Capabilities, "collect") {
 			t.Errorf("%s: collect capability does not match Collect presence", p.ID)
 		}
+		if !equalStrings(m.Content, contentOf(p)) {
+			t.Errorf("%s: manifest content %v != record %v", p.ID, m.Content, contentOf(p))
+		}
+		if m.SourceKind != sourceKindOf(p) {
+			t.Errorf("%s: manifest source kind %q != record %q", p.ID, m.SourceKind, sourceKindOf(p))
+		}
 	}
 }
 
@@ -74,6 +80,8 @@ func TestValidateManifestRejectsBrokenManifests(t *testing.T) {
 			ContractVersion: providerContractVersion,
 			Languages:       []string{"sub", "dub"},
 			Capabilities:    []string{"explicit"},
+			Content:         []string{"anime"},
+			SourceKind:      "api",
 		}
 	}
 	cases := []struct {
@@ -87,6 +95,9 @@ func TestValidateManifestRejectsBrokenManifests(t *testing.T) {
 		{"unknown capability", func(m *ProviderManifest) { m.Capabilities = []string{"run-uploaded-script"} }, "unknown capability"},
 		{"missing dub", func(m *ProviderManifest) { m.Languages = []string{"sub"} }, "languages"},
 		{"invented language", func(m *ProviderManifest) { m.Languages = []string{"sub", "esp"} }, "languages"},
+		{"no content", func(m *ProviderManifest) { m.Content = nil }, "no content"},
+		{"unknown content", func(m *ProviderManifest) { m.Content = []string{"manga"} }, "unknown content"},
+		{"unknown source kind", func(m *ProviderManifest) { m.SourceKind = "wasm" }, "unknown source kind"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

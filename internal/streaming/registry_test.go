@@ -37,6 +37,9 @@ func TestValidateProviderPoliciesRejectsBrokenTables(t *testing.T) {
 		{"fallback without resolver", []providerPolicy{{ID: "a", Fallback: true}}, "not resolvable"},
 		{"collector without switch", []providerPolicy{{ID: "a", Collect: (*Manager).collectMiruroServers}}, "no enable switch"},
 		{"switch without collector", []providerPolicy{{ID: "a", CollectEnabled: alwaysEnabled}}, "without a collector"},
+		{"unknown content", []providerPolicy{{ID: "a", Content: []string{"manga"}}}, "unknown content"},
+		{"duplicate content", []providerPolicy{{ID: "a", Content: []string{"anime", "anime"}}}, "duplicate content"},
+		{"unknown source kind", []providerPolicy{{ID: "a", SourceKind: "wasm"}}, "unknown source kind"},
 	}
 	for _, tc := range cases {
 		// Every case is about one broken field; the contract version is set
@@ -196,5 +199,31 @@ func TestPlayOrderMatchesRegistry(t *testing.T) {
 	}
 	if ranked != len(providerPlayOrder) {
 		t.Errorf("providerPlayOrder has %d entries, registry ranks %d", len(providerPlayOrder), ranked)
+	}
+}
+
+// TestContentAndSourceKindDefaults: every family that predates the capability
+// fields boots as anime/api, so adding the vocabulary cannot change today's
+// routing.
+func TestContentAndSourceKindDefaults(t *testing.T) {
+	var legacy providerPolicy
+	if got := contentOf(legacy); !equalStrings(got, []string{"anime"}) {
+		t.Errorf("default content = %v, want [anime]", got)
+	}
+	if got := sourceKindOf(legacy); got != "api" {
+		t.Errorf("default source kind = %q, want api", got)
+	}
+
+	declared := providerPolicy{Content: []string{"donghua", "movie"}, SourceKind: "html"}
+	if got := contentOf(declared); !equalStrings(got, []string{"donghua", "movie"}) {
+		t.Errorf("declared content = %v", got)
+	}
+	if got := sourceKindOf(declared); got != "html" {
+		t.Errorf("declared source kind = %q, want html", got)
+	}
+
+	// The shipped table must validate with the new fields absent.
+	if err := validateProviderPolicies(providerPolicies); err != nil {
+		t.Fatalf("shipped registry invalid: %v", err)
 	}
 }

@@ -71,6 +71,47 @@ type providerPolicy struct {
 
 	// PlayOrder is the playback-sort priority, higher first. 0 = unranked.
 	PlayOrder int
+
+	// Content lists the content kinds the family serves: anime, donghua,
+	// movie, ova. Empty means anime, every family predates this field, so
+	// existing records boot unchanged. It is a declared capability, used as
+	// an ordering hint only; it never filters a provider out of a request.
+	Content []string
+	// SourceKind is how the adapter reaches upstream: "api" for JSON or
+	// playlist endpoints, "html" for parsed pages. Empty means api.
+	SourceKind string
+}
+
+// providerContentKinds is the closed vocabulary for providerPolicy.Content.
+var providerContentKinds = []string{"anime", "donghua", "movie", "ova"}
+
+// providerSourceKinds is the closed vocabulary for providerPolicy.SourceKind.
+var providerSourceKinds = []string{"api", "html"}
+
+// oneOf reports whether v is in list.
+func oneOf(list []string, v string) bool {
+	for _, item := range list {
+		if item == v {
+			return true
+		}
+	}
+	return false
+}
+
+// contentOf projects Content with its backward-compatible default.
+func contentOf(p providerPolicy) []string {
+	if len(p.Content) == 0 {
+		return []string{"anime"}
+	}
+	return append([]string(nil), p.Content...)
+}
+
+// sourceKindOf projects SourceKind with its backward-compatible default.
+func sourceKindOf(p providerPolicy) string {
+	if p.SourceKind == "" {
+		return "api"
+	}
+	return p.SourceKind
 }
 
 func alwaysEnabled() bool { return true }
@@ -250,7 +291,11 @@ type ProviderManifest struct {
 	// upstream.
 	Languages    []string `json:"languages"`
 	Capabilities []string `json:"capabilities"`
-	PlayOrder    int      `json:"play_order"`
+	// Content is the content kinds the family serves (anime, donghua,
+	// movie, ova), derived from the record. SourceKind is "api" or "html".
+	Content    []string `json:"content"`
+	SourceKind string   `json:"source_kind"`
+	PlayOrder  int      `json:"play_order"`
 }
 
 // providerLanguages is the language parameter set the resolver uses.
@@ -286,6 +331,8 @@ func manifestOf(p providerPolicy) ProviderManifest {
 		ContractVersion: p.ContractVersion,
 		Languages:       append([]string(nil), providerLanguages...),
 		Capabilities:    capabilitiesOf(p),
+		Content:         contentOf(p),
+		SourceKind:      sourceKindOf(p),
 		PlayOrder:       p.PlayOrder,
 	}
 }
@@ -321,6 +368,17 @@ func validateManifest(m ProviderManifest) error {
 	}
 	if len(m.Languages) != 2 || m.Languages[0] != "sub" || m.Languages[1] != "dub" {
 		return fmt.Errorf("%s: languages must be [sub dub], got %v", m.ID, m.Languages)
+	}
+	if len(m.Content) == 0 {
+		return fmt.Errorf("%s: manifest declares no content", m.ID)
+	}
+	for _, c := range m.Content {
+		if !oneOf(providerContentKinds, c) {
+			return fmt.Errorf("%s: unknown content %q", m.ID, c)
+		}
+	}
+	if !oneOf(providerSourceKinds, m.SourceKind) {
+		return fmt.Errorf("%s: unknown source kind %q", m.ID, m.SourceKind)
 	}
 	return nil
 }
@@ -419,6 +477,19 @@ func validateProviderPolicies(policies []providerPolicy) error {
 		}
 		if p.Fallback && p.Try == nil {
 			return fmt.Errorf("%s: in the fallback chain but not resolvable", p.ID)
+		}
+		seenContent := make(map[string]bool, len(p.Content))
+		for _, c := range p.Content {
+			if !oneOf(providerContentKinds, c) {
+				return fmt.Errorf("%s: unknown content %q", p.ID, c)
+			}
+			if seenContent[c] {
+				return fmt.Errorf("%s: duplicate content %q", p.ID, c)
+			}
+			seenContent[c] = true
+		}
+		if p.SourceKind != "" && !oneOf(providerSourceKinds, p.SourceKind) {
+			return fmt.Errorf("%s: unknown source kind %q", p.ID, p.SourceKind)
 		}
 	}
 

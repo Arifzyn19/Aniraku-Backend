@@ -57,7 +57,15 @@ gone) and at least one adapter implements `hostLearner`. Upstream behavior
 ## Provider catalog
 
 Resolves are AniList-keyed: `FindEpisodeSource(ctx, anilistID, episode,
-lang)` with `lang` ∈ `sub`/`dub`. Registration lives in one table,
+lang)` with `lang` ∈ `sub`/`dub`.
+
+Each record also declares `Content` (`anime`, `donghua`, `movie`, `ova`) and
+`SourceKind` (`api` or `html`). Both are optional: an empty `Content` means
+`anime` and an empty `SourceKind` means `api`, so families written before the
+fields existed boot unchanged. They are declared capabilities and ordering
+hints, never filters: a request is not restricted to the declared content.
+
+Registration lives in one table,
 `providerPolicies` in `internal/streaming/registry.go`: it defines the family
 ID, aliases, hentai policy, fan-out and fallback participation, explicit
 availability and playback priority (`PlayOrder`). That table, not this

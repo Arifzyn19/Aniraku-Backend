@@ -4,6 +4,11 @@ Built from `internal/streaming` at `14adc9a`. The contributor rules doc is `docs
 
 ## Contract
 
+> Update (2026-12-19): `providerPolicy` now also carries `Content`
+> (`anime|donghua|movie|ova`, default `anime`) and `SourceKind`
+> (`api|html`, default `api`). No family declares them yet; routing does not
+> consume them. See `docs/PROVIDERS.md`.
+
 `internal/streaming/manager.go:121-126`
 
 ```go
