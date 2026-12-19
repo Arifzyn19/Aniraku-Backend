@@ -122,7 +122,10 @@ then:
 4. Merge in fixed provider order; `attachDownloadLinks` (AnimeDL, all
    sources but FlixCloud); stable-sort by
    playback verdict (`proxy > direct > embed > dead`: ordering hint only,
-   never a filter).
+   never a filter). After sorting, each server gets an advisory
+   `confidence` (0-100) and `evidence` codes (`title_exact`,
+   `probe_passed`, `lang_verified`, `multi_source`): computed, never used
+   to reorder, and never carrying a URL, host or token.
 5. Every source URL is wrapped into `/api/v1/proxy?...` per request
    (**copy-on-wrap**: provider resolve caches are never mutated).
 

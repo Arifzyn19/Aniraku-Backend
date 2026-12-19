@@ -1043,6 +1043,23 @@ components:
         downloads:
           type: array
           items: { $ref: "#/components/schemas/DownloadLink" }
+        confidence:
+          type: integer
+          minimum: 0
+          maximum: 100
+          description: >-
+            Advisory 0-100 score of how sure the backend is that this server
+            plays the requested title and episode. Ordering never uses it and
+            existing clients can ignore it.
+        evidence:
+          type: array
+          description: >-
+            Stable codes behind `confidence` (e.g. title_exact, probe_passed,
+            lang_verified, multi_source). A closed vocabulary: it never
+            contains a provider URL, host or token.
+          items:
+            type: string
+            enum: [title_exact, probe_passed, lang_verified, multi_source]
 
     ContinueWatchingItem:
       type: object

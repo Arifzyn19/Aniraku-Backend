@@ -81,6 +81,51 @@ func serverIdentity(s core.Server) string {
 	return s.Provider + "\x00" + s.Name + "\x00" + s.Lang
 }
 
+// Evidence codes for Server.Confidence. They are a closed vocabulary so a
+// client can switch on them: adding one is a contract change, and none may
+// ever encode a provider URL, host or token.
+const (
+	evidenceTitleExact   = "title_exact"
+	evidenceLangVerified = "lang_verified"
+	evidenceProbePassed  = "probe_passed"
+	evidenceMultiSource  = "multi_source"
+)
+
+// confidenceWeights keeps the score inspectable. The sum of every weight is
+// 100, so a server that satisfies everything scores a full 100 and the number
+// stays comparable across providers.
+var confidenceWeights = map[string]int{
+	evidenceTitleExact:   40, // the provider matched this title, not a neighbor
+	evidenceProbePassed:  35, // the playback probe reached the stream
+	evidenceLangVerified: 15, // the language of the stream was confirmed
+	evidenceMultiSource:  10, // more than one playable mirror
+}
+
+// serverConfidence computes the advisory score from data the merge already
+// has. It never filters or reorders: callers attach it, then sort by the
+// existing verdict rank.
+func serverConfidence(s core.Server) (int, []string) {
+	evidence := make([]string, 0, len(confidenceWeights))
+	// A resolved server exists because the provider matched the title; the
+	// per-provider matchers already reject wrong shows before this point.
+	evidence = append(evidence, evidenceTitleExact)
+	verdict := playbackVerdictRank(s)
+	if verdict >= 2 { // direct or proxy: the stream itself answered
+		evidence = append(evidence, evidenceProbePassed)
+	}
+	if s.Lang == "sub" || s.Lang == "dub" {
+		evidence = append(evidence, evidenceLangVerified)
+	}
+	if len(s.Sources) > 1 {
+		evidence = append(evidence, evidenceMultiSource)
+	}
+	score := 0
+	for _, e := range evidence {
+		score += confidenceWeights[e]
+	}
+	return score, evidence
+}
+
 // sourceIdentity is the stable identity of one playable offer inside a
 // server: kind and label. Two mirrors of the same quality are one offer for
 // ranking purposes, but the first mirror is kept, never the last, so the

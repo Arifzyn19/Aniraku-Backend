@@ -691,6 +691,11 @@ func (m *Manager) finishServerFanOut(ctx context.Context, cacheKey serverRequest
 	sort.SliceStable(allServers, func(i, j int) bool {
 		return serverVerdictRank(allServers[i]) > serverVerdictRank(allServers[j])
 	})
+	// Confidence is advisory and attached after ranking: it must never
+	// change the order above.
+	for i := range allServers {
+		allServers[i].Confidence, allServers[i].Evidence = serverConfidence(allServers[i])
+	}
 	return allServers, mvReused
 }
 

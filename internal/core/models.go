@@ -143,6 +143,13 @@ type Server struct {
 	Sources   []Source          `json:"sources"`
 	Headers   map[string]string `json:"headers,omitempty"`
 	Downloads []DownloadLink    `json:"downloads,omitempty"`
+	// Confidence (0-100) says how sure the backend is that this server plays
+	// the requested title and episode, and Evidence lists the stable codes
+	// behind it (title_exact, year_match, lang_verified, probe_passed, ...).
+	// Both are advisory: ordering never uses them, and no code ever carries a
+	// provider URL, host or token.
+	Confidence int      `json:"confidence,omitempty"`
+	Evidence   []string `json:"evidence,omitempty"`
 }
 
 type Source struct {
