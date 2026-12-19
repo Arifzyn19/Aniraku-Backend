@@ -909,6 +909,12 @@ components:
         thumbnail: { type: string }
         description: { type: string }
         airdate: { type: string }
+        available:
+          type: boolean
+          description: >-
+            Whether the episode has aired. Metadata exists for every announced
+            episode, but only aired ones can resolve a source. Omitted when the
+            aired frontier is unknown (finished shows).
 
     PageInfo:
       type: object

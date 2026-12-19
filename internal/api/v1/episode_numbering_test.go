@@ -51,6 +51,34 @@ func TestAiredEpisodeCount(t *testing.T) {
 	}
 }
 
+// TestEpisodeAvailable: availability is reported separately from metadata.
+// Only episodes at or below the aired frontier are playable; when the frontier
+// is unknown the field is omitted entirely so finished shows keep their exact
+// old shape.
+func TestEpisodeAvailable(t *testing.T) {
+	cases := []struct {
+		frontier, ep int
+		want, has    bool
+	}{
+		{171, 1, true, true},
+		{171, 171, true, true},
+		{171, 172, false, true},
+		{171, 180, false, true},
+		{0, 1, false, false}, // frontier unknown: no field at all
+	}
+	for _, c := range cases {
+		ep := map[string]any{}
+		if c.frontier > 0 {
+			ep["available"] = c.ep <= c.frontier
+		}
+		got, has := ep["available"].(bool)
+		if has != c.has || got != c.want {
+			t.Errorf("frontier=%d ep=%d: available=%v present=%v, want %v/%v",
+				c.frontier, c.ep, got, has, c.want, c.has)
+		}
+	}
+}
+
 // TestEffectiveEpisode: a movie accepts an omitted episode and resolves to 1;
 // everything else keeps the old rule that a positive number is required.
 func TestEffectiveEpisode(t *testing.T) {

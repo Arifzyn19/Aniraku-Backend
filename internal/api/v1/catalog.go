@@ -430,9 +430,15 @@ func (h *Handlers) GetEpisodes(w http.ResponseWriter, r *http.Request) {
 	// The real frontier is nextAiringEpisode - 1: AniList 137653 announced 180
 	// while 171 had aired, so /episodes offered nine episodes that no provider
 	// carries and every one of them resolved to an empty server list.
+	// airedFrontier is kept for the per-episode `available` flag: later stages
+	// may still grow the list, but nothing past the frontier has aired.
+	airedFrontier := 0
 	if status, ok := media["status"].(string); ok && strings.EqualFold(status, "RELEASING") {
 		if nae, ok := media["nextAiringEpisode"].(map[string]any); ok {
 			if ep, ok := nae["episode"].(float64); ok {
+				if int(ep) > 1 {
+					airedFrontier = int(ep) - 1
+				}
 				episodeCount = airedEpisodeCount(episodeCount, int(ep))
 			}
 		}
@@ -712,6 +718,14 @@ func (h *Handlers) GetEpisodes(w http.ResponseWriter, r *http.Request) {
 		}
 		if _, hasThumb := ep["thumbnail"]; !hasThumb && coverFallback != "" {
 			ep["thumbnail"] = coverFallback
+		}
+		// available says whether the episode has aired, kept separate from
+		// the metadata that exists for every announced episode. A client can
+		// still show the title/thumbnail of an unaired episode, but it must
+		// not offer playback for it. Absent (not false) when the frontier is
+		// unknown, so old clients see no new field for finished shows.
+		if airedFrontier > 0 {
+			ep["available"] = epNum <= airedFrontier
 		}
 		episodes[i] = ep
 	}
