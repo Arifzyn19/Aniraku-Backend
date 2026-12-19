@@ -41,25 +41,13 @@ func loadEnv(path string) error {
 }
 
 type Config struct {
-	Server    ServerConfig   `mapstructure:"server"`
-	Supabase  SupabaseConfig `mapstructure:"supabase"`
-	Logging   LoggingConfig  `mapstructure:"logging"`
-	Update    UpdateConfig   `mapstructure:"update"`
-	Sync      SyncConfig     `mapstructure:"sync"`
-	TMDB      TMDBConfig     `mapstructure:"tmdb"`
-	Scraping  ScrapingConfig `mapstructure:"scraping"`
-	Subtitles SubtitleConfig `mapstructure:"subtitles"`
-}
-
-// SubtitleConfig holds external subtitle provider credentials. An empty key
-// disables that provider; with no providers configured the subtitle routes
-// answer 503 instead of searching nothing.
-type SubtitleConfig struct {
-	OpenSubtitlesAPIKey    string `mapstructure:"opensubtitles_api_key"`
-	OpenSubtitlesUserAgent string `mapstructure:"opensubtitles_user_agent"`
-	OpenSubtitlesUsername  string `mapstructure:"opensubtitles_username"`
-	OpenSubtitlesPassword  string `mapstructure:"opensubtitles_password"`
-	SubDLAPIKey            string `mapstructure:"subdl_api_key"`
+	Server   ServerConfig   `mapstructure:"server"`
+	Supabase SupabaseConfig `mapstructure:"supabase"`
+	Logging  LoggingConfig  `mapstructure:"logging"`
+	Update   UpdateConfig   `mapstructure:"update"`
+	Sync     SyncConfig     `mapstructure:"sync"`
+	TMDB     TMDBConfig     `mapstructure:"tmdb"`
+	Scraping ScrapingConfig `mapstructure:"scraping"`
 }
 
 type SyncConfig struct {
@@ -245,21 +233,6 @@ func Load(configPath string) (*Config, error) {
 	}
 	if val := os.Getenv("ANIRAKU_ANIBRIDGE_API"); val != "" {
 		v.Set("tmdb.anibridge_api", val)
-	}
-	if val := os.Getenv("ANIRAKU_OPENSUBTITLES_API_KEY"); val != "" {
-		v.Set("subtitles.opensubtitles_api_key", val)
-	}
-	if val := os.Getenv("ANIRAKU_OPENSUBTITLES_USER_AGENT"); val != "" {
-		v.Set("subtitles.opensubtitles_user_agent", val)
-	}
-	if val := os.Getenv("ANIRAKU_OPENSUBTITLES_USERNAME"); val != "" {
-		v.Set("subtitles.opensubtitles_username", val)
-	}
-	if val := os.Getenv("ANIRAKU_OPENSUBTITLES_PASSWORD"); val != "" {
-		v.Set("subtitles.opensubtitles_password", val)
-	}
-	if val := os.Getenv("ANIRAKU_SUBDL_API_KEY"); val != "" {
-		v.Set("subtitles.subdl_api_key", val)
 	}
 	if val := os.Getenv("ANIRAKU_ANIMEX_BASE"); val != "" {
 		v.Set("scraping.animex_base", val)

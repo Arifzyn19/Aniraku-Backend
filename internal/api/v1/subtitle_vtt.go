@@ -4,10 +4,10 @@ import (
 	"net/url"
 	"strings"
 
-	"github.com/Aniraku/Aniraku-Backend/internal/subtitles/vtt"
+	"github.com/Aniraku/Aniraku-Backend/internal/vtt"
 )
 
-// The conversion and classification logic lives in internal/subtitles/vtt so
+// The conversion and classification logic lives in internal/vtt so
 // the media gateway and the subtitle pipeline share one implementation. These
 // wrappers keep the gateway's call sites and tests unchanged.
 

@@ -114,9 +114,6 @@ func NewRouter(cfg *config.Config, log zerolog.Logger) (*chi.Mux, *middleware.Ra
 		r.Get("/api/v1/download", h.Download)
 		r.Get("/ani/v1/epsrc", h.LegacyEpsrc)
 		r.Post("/api/v1/anilist", h.AniListProxy)
-		// Subtitle discovery is read-only and provider-backed; the file
-		// route below it needs auth because downloads are metered.
-		r.Get("/api/v1/subtitles/search", h.SearchSubtitles)
 	})
 
 	// Auth-required endpoints (rate limited)
@@ -139,7 +136,6 @@ func NewRouter(cfg *config.Config, log zerolog.Logger) (*chi.Mux, *middleware.Ra
 		r.Post("/api/v1/favorites", h.AddFavorite)
 		r.Delete("/api/v1/favorites/{mediaId}", h.RemoveFavorite)
 		r.Get("/api/v1/favorites", h.ListFavorites)
-		r.Post("/api/v1/subtitles/file", h.FetchSubtitle)
 		r.Post("/api/v1/logs", h.ClientLog)
 		r.Get("/api/v1/settings/{key}", h.GetSetting)
 		r.Put("/api/v1/settings/{key}", h.UpdateSetting)

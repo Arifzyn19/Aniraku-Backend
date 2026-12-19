@@ -24,10 +24,3 @@ update:
   channel: stable
   url: https://api.aniraku.app/update
 
-# External subtitle providers. Empty key = adapter disabled.
-subtitles:
-  opensubtitles_api_key: ${ANIRAKU_OPENSUBTITLES_API_KEY}
-  opensubtitles_user_agent: ${ANIRAKU_OPENSUBTITLES_USER_AGENT}
-  opensubtitles_username: ${ANIRAKU_OPENSUBTITLES_USERNAME}
-  opensubtitles_password: ${ANIRAKU_OPENSUBTITLES_PASSWORD}
-  subdl_api_key: ${ANIRAKU_SUBDL_API_KEY}

@@ -77,7 +77,6 @@ The current router includes playback, episodes, account, sync, and admin.
 |:--|:--|:--|
 | **Episodes** | `GET /api/v1/anime/{id}/episodes` | AniZip + TMDB bidirectional fallback (AniBridge + Fribb, `coverFallback` if missing) |
 | **Playback** | `POST /api/v1/stream`, `GET /api/v1/servers`, `GET /api/v1/proxy`, `GET /api/v1/download`, `GET /ani/v1/epsrc` | per-source verified `hls` `master.m3u8` + `subtitles[]`/`intro/outro`; `proxy` is `uTLS` + `netguard` SSRF guard + CDN allowlist + HLS rewrite; `download` streams provider file links through the same allowlisted gate |
-| **Subtitles** | `GET /api/v1/subtitles/search`, `POST /api/v1/subtitles/file` | External provider discovery (OpenSubtitles.com REST, SubDL), ranked with confidence; Indonesian (`id`) is the only automatic language; `file` re-resolves the candidate server-side and returns validated WebVTT, so no provider URL reaches a client. Needs provider keys, otherwise 503. |
 | **Catalog** | `GET /api/v1/anime/{id}`, `/episodes`, `/track`, `/logo`, `/similar`, `/relations` | AniList-backed, server-cached 5 min (`/episodes` 90 s); `search`/`browse`/`trending`/`seasonal`/`genres`/`schedule` handlers exist but are **not routed** (removed in `708a66f`), see `docs/audit/CATALOG-INVENTORY.md` |
 | **Account** | `profiles`, `favorites`, `settings`, `notifications`, `logs`, `progress`, `ratings`, `continue-watching` | Supabase RLS via `supabaseRequest` (`apikey=anon` + `Bearer user JWT`) |
 | **Import/export** | `POST /api/v1/import/mal`/`anilist`, `export`, `sync` (`mal`/`anilist` OAuth), `SyncScore`/`SyncUpdate` | `resolveMalIDsToAniList` via `idMal_in` |
@@ -99,7 +98,7 @@ All versioned routes live under `/api/v1`. The legacy `/ani/v1/epsrc` route is k
 | Core models and errors | `internal/core/` |
 | Network safety | `internal/netguard/` (SSRF `Control` + `NoRedirects` + guarded `http.Client` factory) |
 | Streaming providers | `internal/streaming/` (pluggable source modules, see [provider guide](docs/PROVIDERS.md)) |
-| Subtitle providers | `internal/subtitles/` (engine, OpenSubtitles/SubDL adapters, pipeline; conversion in `internal/subtitles/vtt`) |
+| Subtitle conversion | `internal/vtt/` (SRT/ASS→WebVTT, used by the media proxy) |
 | TMDB resolver | `internal/tmdb/` (`resolver.go` AniBridge+Fribb, `merge.go`) |
 | API contract | [`docs/openapi.yaml`](docs/openapi.yaml) |
 | Architecture deep-dive | [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) |
