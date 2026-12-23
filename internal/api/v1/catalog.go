@@ -208,6 +208,36 @@ func suffixTitle(t *anilist.Title, suffix string) {
 	}
 }
 
+// maxEpisodeCount bounds the generated episode list. The longest airing
+// anime in AniList's catalogue is a few thousand episodes; anything past this
+// is a corrupt count, not a real series, and must not size an allocation.
+const maxEpisodeCount = 2000
+
+// clampEpisodeCount maps any upstream episode total onto [0, maxEpisodeCount].
+// A negative count is not an episode list, it is an absence; a huge one is a
+// corrupt payload.
+func clampEpisodeCount(n int) int {
+	if n < 0 {
+		return 0
+	}
+	if n > maxEpisodeCount {
+		return maxEpisodeCount
+	}
+	return n
+}
+
+// airedEpisodeCount caps an announced total at the aired frontier reported by
+// nextAiringEpisode. Unaired episodes have no provider source anywhere, so
+// listing them only produces guaranteed-empty playback requests. Unknown
+// totals (0) and non-RELEASING callers are left alone: only airing shows can
+// announce more than they have.
+func airedEpisodeCount(announced, nextAiring int) int {
+	if announced <= 0 || nextAiring <= 1 || nextAiring-1 >= announced {
+		return announced
+	}
+	return nextAiring - 1
+}
+
 type episodesCacheEntry struct {
 	body    []byte
 	fetched time.Time
@@ -396,6 +426,24 @@ func (h *Handlers) GetEpisodes(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	// An airing show announces the full cour in `episodes` long before it airs.
+	// The real frontier is nextAiringEpisode - 1: AniList 137653 announced 180
+	// while 171 had aired, so /episodes offered nine episodes that no provider
+	// carries and every one of them resolved to an empty server list.
+	// airedFrontier is kept for the per-episode `available` flag: later stages
+	// may still grow the list, but nothing past the frontier has aired.
+	airedFrontier := 0
+	if status, ok := media["status"].(string); ok && strings.EqualFold(status, "RELEASING") {
+		if nae, ok := media["nextAiringEpisode"].(map[string]any); ok {
+			if ep, ok := nae["episode"].(float64); ok {
+				if int(ep) > 1 {
+					airedFrontier = int(ep) - 1
+				}
+				episodeCount = airedEpisodeCount(episodeCount, int(ep))
+			}
+		}
+	}
+
 	// AniZip has no episode map (brand-new titles) and AniBridge only covers
 	// aired/verified episodes, while TMDB already lists the whole current
 	// season. Use its length so the episode list does not stop at the
@@ -445,6 +493,16 @@ func (h *Handlers) GetEpisodes(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 		}
+	}
+	// Every stage above trusts an integer from an upstream source: AniList
+	// `episodes`, an AniZip map key, a TMDB season length, an Anisearch key.
+	// A broken or hostile response carrying a huge number used to reach
+	// make([]map[string]any, n) and the response cache. Clamp once, after all
+	// sources have had their say.
+	if clamped := clampEpisodeCount(episodeCount); clamped != episodeCount {
+		h.log.Warn().Int("id", anilistID).Int("count", episodeCount).
+			Msg("episodes: upstream count outside the accepted range, clamping")
+		episodeCount = clamped
 	}
 	mark("count")
 
@@ -660,6 +718,14 @@ func (h *Handlers) GetEpisodes(w http.ResponseWriter, r *http.Request) {
 		}
 		if _, hasThumb := ep["thumbnail"]; !hasThumb && coverFallback != "" {
 			ep["thumbnail"] = coverFallback
+		}
+		// available says whether the episode has aired, kept separate from
+		// the metadata that exists for every announced episode. A client can
+		// still show the title/thumbnail of an unaired episode, but it must
+		// not offer playback for it. Absent (not false) when the frontier is
+		// unknown, so old clients see no new field for finished shows.
+		if airedFrontier > 0 {
+			ep["available"] = epNum <= airedFrontier
 		}
 		episodes[i] = ep
 	}

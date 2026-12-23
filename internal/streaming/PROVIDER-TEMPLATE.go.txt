@@ -1,0 +1,76 @@
+// Template for a new provider adapter. Copy to internal/streaming/<family>.go
+// (drop the .txt), then complete docs/PROVIDERS.md's checklist. This file is
+// documentation: it is never compiled.
+//
+// Contract version: 1 (see providerContractVersion in registry.go).
+package streaming
+
+import (
+	"context"
+	"errors"
+	"net/http"
+
+	"github.com/rs/zerolog"
+
+	"github.com/Aniraku/Aniraku-Backend/internal/core"
+	"github.com/Aniraku/Aniraku-Backend/internal/netguard"
+)
+
+// ExampleProvider serves <upstream>. One file, one family.
+type ExampleProvider struct {
+	log       zerolog.Logger
+	client    *http.Client
+	learnHost func(host string)
+
+	// Cache stores and returns deep copies (cloneSourceResult), keyed with
+	// lang. Document why the TTL is safe for the token lifetimes you observed.
+}
+
+// NewExampleProvider takes the base URL from a parameter or an env override
+// (ANIRAKU_EXAMPLE_BASE) so tests can point it at an httptest server.
+func NewExampleProvider(log zerolog.Logger, baseURL string) *ExampleProvider {
+	return &ExampleProvider{
+		log: log,
+		// netguard.NewTransport() in production; tests pass a plain client to
+		// the resolver because netguard blocks fixture IPs on purpose.
+		client: &http.Client{Transport: netguard.NewTransport()},
+	}
+}
+
+func (p *ExampleProvider) Name() string { return "example" }
+
+func (p *ExampleProvider) Search(ctx context.Context, title string) ([]SearchResult, error) {
+	// Only if the upstream has a search endpoint the manager actually uses.
+	return nil, nil
+}
+
+func (p *ExampleProvider) FindEpisodes(ctx context.Context, providerID string) ([]Episode, error) {
+	return nil, nil
+}
+
+// FindEpisodeSource is the real contract: AniList-keyed, lang normalized to
+// sub/dub on entry, every shipped URL probed from this egress. Resolve
+// redirects here: the media proxy refuses 3xx.
+func (p *ExampleProvider) FindEpisodeSource(ctx context.Context, providerID string, episode int, lang string) (*SourceResult, error) {
+	return nil, errors.New("example: not implemented")
+}
+
+// SetHostLearner feeds provider-verified hosts into the media-proxy allowlist.
+// Required for any adapter that makes outbound requests.
+func (p *ExampleProvider) SetHostLearner(fn func(host string)) { p.learnHost = fn }
+
+// learnURLHost reports a verified host once it has been probed.
+func (p *ExampleProvider) learnURLHost(raw string) {
+	// Parse with net/url, take Hostname(), call p.learnHost if non-empty.
+}
+
+// Try-side resolver used by the registry record.
+func (m *Manager) tryExample(ctx context.Context, animeID, episode int, lang, quality string) (*core.StreamResult, error) {
+	return nil, errors.New("example: not implemented")
+}
+
+// Collector used by the registry record (delete if the family is
+// explicit-only).
+func (m *Manager) collectExampleServers(ctx context.Context, anilistID string, episode int, lang string) []core.Server {
+	return nil
+}

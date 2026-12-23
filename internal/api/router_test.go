@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/rsa"
 	"encoding/base64"
@@ -67,8 +68,9 @@ func testEnv(t *testing.T) (*httptest.Server, *rsa.PrivateKey, string) {
 	cfg.Logging.Level = "error"
 
 	log := zerolog.Nop()
-	r, _ := NewRouter(cfg, log)
+	r, _, h := NewRouter(cfg, log)
 	srv := httptest.NewServer(r)
+	t.Cleanup(func() { h.Stop(context.Background()) })
 	t.Cleanup(srv.Close)
 
 	return srv, key, sbSrv.URL + "/auth/v1"

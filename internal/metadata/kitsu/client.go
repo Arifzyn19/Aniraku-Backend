@@ -19,6 +19,11 @@ import (
 	"github.com/Aniraku/Aniraku-Backend/internal/metadata/anilist"
 )
 
+// maxResponseBytes bounds any Kitsu body we buffer. The API answers a
+// single anime/search page well under this; anything larger is a broken or
+// hostile response, not data this client can use.
+const maxResponseBytes = 4 << 20
+
 type Client struct {
 	baseURL string
 	http    *http.Client
@@ -182,7 +187,7 @@ func (c *Client) do(ctx context.Context, path string, out any) error {
 		return err
 	}
 	defer resp.Body.Close()
-	body, err := io.ReadAll(resp.Body)
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes))
 	if err != nil {
 		return err
 	}

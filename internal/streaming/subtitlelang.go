@@ -239,7 +239,7 @@ func buildSubtitle(rawURL, explicitLang, label, hint string) core.Subtitle {
 
 	display := strings.TrimSpace(label)
 	if display == "" {
-		return core.Subtitle{URL: rawURL, Lang: lang, Label: langDisplay(lang)}
+		return withSubtitleFlags(core.Subtitle{URL: rawURL, Lang: lang, Label: langDisplay(lang)}, display)
 	}
 	// If the label is just a bare language name (possibly with native
 	// script decoration), use the standardized display name so all providers
@@ -265,7 +265,7 @@ func buildSubtitle(rawURL, explicitLang, label, hint string) core.Subtitle {
 	// like "ภาษาไทย" stay as "ภาษาไทย" instead of being normalized to
 	// "Thai".
 	if lang != "" && explicitLang != "" && canonicalSubtitleLang(display) == lang && isLangName && stripped == display {
-		return core.Subtitle{URL: rawURL, Lang: lang, Label: langDisplay(lang)}
+		return withSubtitleFlags(core.Subtitle{URL: rawURL, Lang: lang, Label: langDisplay(lang)}, display)
 	}
 	// When the label carries extra distinguishing info beyond the bare
 	// language name ("Japanese (SDH)", "English (Full Subtitles)", etc.),
@@ -274,10 +274,43 @@ func buildSubtitle(rawURL, explicitLang, label, hint string) core.Subtitle {
 	if lang != "" && canonicalSubtitleLang(display) == lang && isLangName && stripped != display {
 		distinguishing := strings.TrimSpace(display[len(stripped):])
 		if distinguishing != "" {
-			return core.Subtitle{URL: rawURL, Lang: lang + " " + distinguishing, Label: display}
+			return withSubtitleFlags(core.Subtitle{URL: rawURL, Lang: lang + " " + distinguishing, Label: display}, display)
 		}
 	}
-	return core.Subtitle{URL: rawURL, Lang: lang, Label: display}
+	return withSubtitleFlags(core.Subtitle{URL: rawURL, Lang: lang, Label: display}, display)
+}
+
+// subtitleFormatRE pulls the file extension out of a subtitle URL, before any
+// query string, hash or fragment. Upstream CDNs append cache-busting tokens
+// that would otherwise read as a format.
+var subtitleFormatRE = regexp.MustCompile(`(?i)\.(vtt|srt|ass|ssa|ttml|dfxp|sub)$`)
+
+// subtitleFormat reports the container a track is likely shipped in, or ""
+// when the URL carries no extension. It is a hint for the player, not a
+// guarantee: the proxy rewrites Content-Type for these formats anyway.
+func subtitleFormat(rawURL string) string {
+	if i := strings.IndexAny(rawURL, "?#"); i >= 0 {
+		rawURL = rawURL[:i]
+	}
+	if m := subtitleFormatRE.FindStringSubmatch(rawURL); m != nil {
+		return strings.ToLower(m[1])
+	}
+	return ""
+}
+
+// withSubtitleFlags fills the structured track flags from the label. The
+// label keeps its "English (SDH)" / "English - Forced" decoration because
+// clients display it, and Lang keeps its distinguishing suffix because
+// clients already match on it; the flags are an additional, structured view
+// so a player can pick a forced/SDH track without parsing English prose.
+func withSubtitleFlags(sub core.Subtitle, label string) core.Subtitle {
+	sub.Format = subtitleFormat(sub.URL)
+	lower := strings.ToLower(label)
+	sub.Forced = strings.Contains(lower, "forced")
+	sub.SDH = strings.Contains(lower, "sdh") ||
+		strings.Contains(lower, "hearing impaired") ||
+		strings.Contains(lower, "deaf")
+	return sub
 }
 
 // isASCII reports whether s contains only ASCII code points.

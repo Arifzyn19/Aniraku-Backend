@@ -12,8 +12,10 @@ info:
     kept for compatibility. All responses are JSON unless noted (media proxy
     streams raw bytes / HLS playlists).
 
-    Rate limits: 30 req/s (burst 60) globally per client IP; 10 req/s (burst
-    20) on the media proxy. Exceeding a limit returns `429` with `Retry-After`.
+    Rate limits: 30 req/s (burst 60) per derived client IP on every route,
+    including the media proxy; exceeding it returns `429` with `Retry-After`.
+    The proxy separately caps concurrent upstream fills server-wide
+    (`ANIRAKU_PROXY_MAX_STREAMS`) and sheds with `503`.
 servers:
   - url: https://api.aniraku.tech
   - url: http://127.0.0.1:43211
@@ -42,6 +44,27 @@ paths:
                 type: object
                 properties:
                   status: { type: string, example: ok }
+                  uptime_seconds: { type: integer }
+                  version: { type: string }
+
+  /health:
+    get:
+      tags: [health]
+      summary: Root liveness probe
+      description: |
+        Bare-domain liveness for load balancers and uptime monitors. Same
+        signal as `/api/v1/health`, plus a static message.
+      security: []
+      responses:
+        "200":
+          description: Service is up
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: ok }
+                  message: { type: string }
                   uptime_seconds: { type: integer }
                   version: { type: string }
 
@@ -103,6 +126,55 @@ paths:
                     items:
                       $ref: "#/components/schemas/Episode"
         "400": { $ref: "#/components/responses/BadRequest" }
+
+  /api/v1/anime/{id}/track:
+    get:
+      tags: [catalog]
+      summary: Latest released episode per audio track
+      description: |
+        Last released sub and dub episode numbers (not track lengths; dub
+        releases can have gaps). ani.pm is the primary source with a static
+        mirror as fallback.
+      security: []
+      parameters:
+        - $ref: "#/components/parameters/anilistId"
+      responses:
+        "200":
+          description: Track counts
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [sub, dub]
+                properties:
+                  sub: { type: integer }
+                  dub: { type: integer }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "502": { $ref: "#/components/responses/Upstream" }
+
+  /api/v1/anime/{id}/logo:
+    get:
+      tags: [catalog]
+      summary: Title logo (wordmark) for an AniList ID
+      description: |
+        AniList existence gate, then TMDB mapping, then a TMDB title-search
+        fallback. `404` means the frontend should render the plain title.
+      security: []
+      parameters:
+        - $ref: "#/components/parameters/anilistId"
+      responses:
+        "200":
+          description: Logo URL
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [logo]
+                properties:
+                  logo: { type: string, format: uri }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { $ref: "#/components/responses/NotFound" }
 
   /api/v1/anime/{id}/similar:
     get:
@@ -181,8 +253,12 @@ paths:
           schema: { type: integer }
         - name: episode
           in: query
-          required: true
-          schema: { type: integer }
+          required: false
+          description: >-
+            Required for everything except movies; a MOVIE or any
+            single-episode title accepts 0 or absent and resolves as
+            episode 1.
+          schema: { type: integer, minimum: 0 }
         - name: lang
           in: query
           schema: { type: string, default: sub, enum: [sub, dub] }
@@ -702,6 +778,23 @@ paths:
                     additionalProperties: true
                   browse_cache_hits: { type: integer }
                   dynamic_cdn_hosts: { type: integer }
+                  providers:
+                    type: array
+                    description: Per-provider aggregate health, one entry per registered family in registry order. Never contains URLs, titles, tokens or user identifiers.
+                    items:
+                      type: object
+                      properties:
+                        provider: { type: string }
+                        state: { type: string, enum: [idle, ready, degraded, failing] }
+                        samples: { type: integer }
+                        successes: { type: integer }
+                        empties: { type: integer }
+                        timeouts: { type: integer }
+                        errors: { type: integer }
+                        consecutive_failures: { type: integer }
+                        latency_ms: { type: integer }
+                        last_success: { type: string }
+                        last_failure: { type: string }
                   runtime:
                     type: object
                     additionalProperties: true
@@ -816,6 +909,12 @@ components:
         thumbnail: { type: string }
         description: { type: string }
         airdate: { type: string }
+        available:
+          type: boolean
+          description: >-
+            Whether the episode has aired. Metadata exists for every announced
+            episode, but only aired ones can resolve a source. Omitted when the
+            aired frontier is unknown (finished shows).
 
     PageInfo:
       type: object
@@ -844,8 +943,24 @@ components:
             or an opaque `/api/v1/proxy?k=<token>` when PROXY_LINK_KEY is set.
             Clients must use it as-is — re-wrapping produces a proxy-of-proxy
             URL the backend rejects with 403.
-        lang: { type: string }
+        lang:
+          type: string
+          description: |
+            ISO 639-1 code. A track whose upstream label carries extra
+            distinguishing info keeps it as a suffix ("en (SDH)", "en - Forced")
+            so existing filters stay valid; the `forced`/`sdh` booleans are the
+            structured equivalent.
         label: { type: string }
+        format:
+          type: string
+          description: Container derived from the URL extension; absent when the URL has none.
+          enum: [vtt, srt, ass, ssa, ttml, dfxp, sub]
+        forced:
+          type: boolean
+          description: Signs/songs track, derived from the label.
+        sdh:
+          type: boolean
+          description: SDH / hearing-impaired track, derived from the label.
 
     Source:
       type: object
@@ -871,10 +986,16 @@ components:
 
     StreamRequest:
       type: object
-      required: [animeId, episode]
+      required: [animeId]
       properties:
         animeId: { type: integer, description: AniList ID }
-        episode: { type: integer, minimum: 1 }
+        episode:
+          type: integer
+          minimum: 0
+          description: >-
+            Episode number. Required for everything except movies: for a
+            MOVIE or any single-episode title, 0 or absent is accepted and
+            resolves as episode 1.
         provider:
           type: string
           description: Optional specific provider (anikoto | animex | zoko | nin | kaa | animegg | aniwaves | vidnest | megavid | flixcloud | zenbu | anv | anixo).
@@ -928,6 +1049,23 @@ components:
         downloads:
           type: array
           items: { $ref: "#/components/schemas/DownloadLink" }
+        confidence:
+          type: integer
+          minimum: 0
+          maximum: 100
+          description: >-
+            Advisory 0-100 score of how sure the backend is that this server
+            plays the requested title and episode. Ordering never uses it and
+            existing clients can ignore it.
+        evidence:
+          type: array
+          description: >-
+            Stable codes behind `confidence` (e.g. title_exact, probe_passed,
+            lang_verified, multi_source). A closed vocabulary: it never
+            contains a provider URL, host or token.
+          items:
+            type: string
+            enum: [title_exact, probe_passed, lang_verified, multi_source]
 
     ContinueWatchingItem:
       type: object

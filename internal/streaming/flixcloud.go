@@ -303,7 +303,7 @@ func (p *FlixCloudProvider) flixcloudPage(ctx context.Context, embedURL, referer
 		if format == "ass" {
 			label += " (styled)"
 		}
-		page.subs = append(page.subs, core.Subtitle{URL: u, Lang: "en", Label: label})
+		page.subs = append(page.subs, withSubtitleFlags(core.Subtitle{URL: u, Lang: "en", Label: label}, label))
 	}
 	return page, nil
 }

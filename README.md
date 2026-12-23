@@ -77,14 +77,14 @@ The current router includes playback, episodes, account, sync, and admin.
 |:--|:--|:--|
 | **Episodes** | `GET /api/v1/anime/{id}/episodes` | AniZip + TMDB bidirectional fallback (AniBridge + Fribb, `coverFallback` if missing) |
 | **Playback** | `POST /api/v1/stream`, `GET /api/v1/servers`, `GET /api/v1/proxy`, `GET /api/v1/download`, `GET /ani/v1/epsrc` | per-source verified `hls` `master.m3u8` + `subtitles[]`/`intro/outro`; `proxy` is `uTLS` + `netguard` SSRF guard + CDN allowlist + HLS rewrite; `download` streams provider file links through the same allowlisted gate |
-| **Catalog** | `search`, `trending`, `seasonal`, `browse`, `genres`, `schedule` | served through the backend's rate-limited AniList client (token bucket + circuit breaker) |
+| **Catalog** | `GET /api/v1/anime/{id}`, `/episodes`, `/track`, `/logo`, `/similar`, `/relations` | AniList-backed, server-cached 5 min (`/episodes` 90 s); `search`/`browse`/`trending`/`seasonal`/`genres`/`schedule` handlers exist but are **not routed** (removed in `708a66f`), see `docs/audit/CATALOG-INVENTORY.md` |
 | **Account** | `profiles`, `favorites`, `settings`, `notifications`, `logs`, `progress`, `ratings`, `continue-watching` | Supabase RLS via `supabaseRequest` (`apikey=anon` + `Bearer user JWT`) |
 | **Import/export** | `POST /api/v1/import/mal`/`anilist`, `export`, `sync` (`mal`/`anilist` OAuth), `SyncScore`/`SyncUpdate` | `resolveMalIDsToAniList` via `idMal_in` |
 All versioned routes live under `/api/v1`. The legacy `/ani/v1/epsrc` route is kept for compatibility.
 
 ## Stack
 
-`Go 1.26` · `Chi v5` · `Zerolog` · `Supabase JWT/JWKS` · `Docker` · `Render`
+`Go 1.27.5` · `Chi v5` · `Zerolog` · `Supabase JWT/JWKS` · `Docker` · `Render`
 
 | Responsibility | Location |
 |:--|:--|
@@ -98,9 +98,12 @@ All versioned routes live under `/api/v1`. The legacy `/ani/v1/epsrc` route is k
 | Core models and errors | `internal/core/` |
 | Network safety | `internal/netguard/` (SSRF `Control` + `NoRedirects` + guarded `http.Client` factory) |
 | Streaming providers | `internal/streaming/` (pluggable source modules, see [provider guide](docs/PROVIDERS.md)) |
+| Subtitle conversion | `internal/vtt/` (SRT/ASS→WebVTT, used by the media proxy) |
 | TMDB resolver | `internal/tmdb/` (`resolver.go` AniBridge+Fribb, `merge.go`) |
 | API contract | [`docs/openapi.yaml`](docs/openapi.yaml) |
 | Architecture deep-dive | [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) |
+| Persistence contract | [`docs/PERSISTENCE.md`](docs/PERSISTENCE.md) |
+| Configuration reference | [`docs/CONFIG.md`](docs/CONFIG.md) |
 
 ## Configuration
 
@@ -114,6 +117,8 @@ The default configuration is in [`config.yaml`](config.yaml). Secrets are read f
 - `logging.level/format`, `update.channel/url`.
 
 The default local address is `127.0.0.1:43211` with bounded `Read/Write/Idle` timeouts and `SIGINT`/`SIGTERM` shutdown.
+
+Precedence is process env > `.env` > `config.yaml` > defaults, and configuration is immutable at runtime: no hot reload, restart to change a value. Startup validation fails with every problem at once and never echoes secret values. Full reference: [`docs/CONFIG.md`](docs/CONFIG.md).
 
 See `.env.example` for a template (placeholders, no real keys).
 

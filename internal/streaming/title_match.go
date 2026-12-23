@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"unicode"
 )
 
 // Title-matching helpers for catalog sites that are searched by title
@@ -96,24 +97,45 @@ func fetchAnilistTitles(ctx context.Context, client *http.Client, anilistURL, id
 
 // normTitleKey lowercases and keeps only letters/digits so that
 // "Mob Psycho 100", "mob-psycho100" and "MobPsycho100" compare equal.
+// Full-width forms are folded first (Ａ→a), and punctuation is dropped,
+// including the CJK middle dot, so a site title "進撃の巨人・完結編" keys the
+// same as "進撃の巨人完結編".
 func normTitleKey(s string) string {
 	var b strings.Builder
 	for _, r := range strings.ToLower(s) {
-		if r >= 'a' && r <= 'z' || r >= '0' && r <= '9' {
-			b.WriteRune(r)
-			continue
+		// Full-width ASCII (U+FF01..U+FF5E) differs from ASCII by 0xFEE0.
+		if r >= 0xFF01 && r <= 0xFF5E {
+			r -= 0xFEE0
 		}
-		// Keep non-ASCII letters/digits (CJK titles) as-is.
-		if r > 127 {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) {
 			b.WriteRune(r)
 		}
 	}
 	return b.String()
 }
 
+// hasCJK reports whether s contains Han, Kana or Hangul. CJK scripts have no
+// word boundaries, so a short substring is a common prefix of unrelated
+// shows ("仙逆" inside "仙逆之凡尘"): containment is only safe for the
+// space-separated Latin forms, exact equality is the only CJK match.
+func hasCJK(s string) bool {
+	for _, r := range s {
+		if unicode.Is(unicode.Han, r) || unicode.Is(unicode.Hiragana, r) ||
+			unicode.Is(unicode.Katakana, r) || unicode.Is(unicode.Hangul, r) {
+			return true
+		}
+	}
+	return false
+}
+
 // pickProviderTitle returns the search result that best matches one of the
 // AniList titles: exact normalized equality first, then containment (so
 // "One Piece" picks the main show, not "One Piece Heroines" listed first).
+// Containment never applies once either side carries CJK, and there is no
+// pinyin transliteration: AniList synonyms already carry romaji and English
+// for Chinese titles, so a pinyin table would only add a dependency. Year
+// sanity is not checked either: SearchResult has no year field; add it when a
+// provider returns one.
 func pickProviderTitle(results []SearchResult, titles []string) (SearchResult, bool) {
 	type cand struct {
 		res SearchResult
@@ -141,7 +163,7 @@ func pickProviderTitle(results []SearchResult, titles []string) (SearchResult, b
 	}
 	for _, t := range titles {
 		tk := normTitleKey(t)
-		if len(tk) < 3 {
+		if len(tk) < 3 || hasCJK(tk) {
 			continue
 		}
 		for _, c := range cands {
@@ -149,7 +171,7 @@ func pickProviderTitle(results []SearchResult, titles []string) (SearchResult, b
 			// suffixes like "(Dub)" / season markers). The reverse would
 			// let a short site title ("Naruto") claim a longer AniList
 			// show ("Naruto Shippuden").
-			if len(c.key) >= 3 && strings.Contains(c.key, tk) {
+			if len(c.key) >= 3 && !hasCJK(c.key) && strings.Contains(c.key, tk) {
 				return c.res, true
 			}
 		}
